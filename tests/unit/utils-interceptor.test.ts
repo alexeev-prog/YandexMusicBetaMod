@@ -59,6 +59,57 @@ describe("fetch interceptor", () => {
     expect(await response.text()).toBe("plain text");
   });
 
+
+  test("blocks analytics URLs with 204", async () => {
+    const response = await window.fetch("https://log.strm.yandex.ru/event");
+    expect(response.status).toBe(204);
+    expect(originalFetchCalls.length).toBe(0);
+  });
+
+  test("bypasses non-Yandex URLs", async () => {
+    utils.onYandexApiResponse("example.org", async () => ({ broken: true }));
+    serverResponse = () => new Response(JSON.stringify({ ok: 1 }), { status: 200, headers: { "content-type": "application/json" } });
+    const response = await window.fetch("https://example.org/api");
+    expect(await response.json()).toEqual({ ok: 1 });
+    expect(originalFetchCalls.length).toBe(1);
+  });
+
+  test("chains response handlers and preserves status/headers", async () => {
+    utils.onYandexApiResponse("chain-endpoint", async (response: any) => {
+      response.data.result.a = 1;
+      return { result: { ...response.data.result, a: 1, first: true } };
+    });
+    utils.onYandexApiResponse("chain-endpoint", async (response: any) => {
+      return { result: { ...response.data.result, second: response.data.result.first } };
+    });
+    serverResponse = () =>
+      new Response(JSON.stringify({ result: { a: 0 } }), {
+        status: 201,
+        statusText: "Created",
+        headers: { "content-type": "application/json", "x-custom": "yes", "content-encoding": "gzip" },
+      });
+    const response = await window.fetch("https://api.music.yandex.net/chain-endpoint");
+    expect(response.status).toBe(201);
+    expect(response.headers.get("x-custom")).toBe("yes");
+    expect(response.headers.get("content-encoding")).toBeNull();
+    expect(await response.json()).toEqual({ result: { a: 1, first: true, second: true } });
+  });
+
+  test("keeps working when a response handler throws", async () => {
+    utils.onYandexApiResponse("throwing-handler", async () => {
+      throw new Error("boom");
+    });
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      const response = await window.fetch("https://api.music.yandex.net/throwing-handler");
+      expect(response.status).toBe(200);
+      expect((await response.json()).result.hasPlus).toBe(false);
+    } finally {
+      console.error = originalError;
+    }
+  });
+
   test("returns original response when no response handlers match", async () => {
     const response = await window.fetch("https://api.music.yandex.net/unmatched-endpoint");
     expect(response.status).toBe(200);

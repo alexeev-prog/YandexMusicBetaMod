@@ -95,7 +95,7 @@ function readCookie(name: string): string | null {
       try {
         value = decodeURIComponent(value);
       } catch {
-        // оставляем исходное значение
+        return null;
       }
       return value;
     }
@@ -110,7 +110,11 @@ export function extractOAuthToken(raw: unknown): string | null {
     if (raw && typeof raw === "object") {
       const record = raw as Record<string, unknown>;
       for (const key of ["value", "token", "accessToken", "access_token"]) {
-        if (typeof record[key] === "string") return extractOAuthToken(record[key] as string);
+        const candidate = record[key];
+        if (candidate !== undefined && candidate !== null) {
+          const token = extractOAuthToken(candidate);
+          if (token) return token;
+        }
       }
     }
     return null;

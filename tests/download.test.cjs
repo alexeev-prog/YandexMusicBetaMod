@@ -147,7 +147,9 @@ test("downloadTrack pipeline", async (t) => {
       assert.match(info, /artist\s*: Исполнитель А, Исполнитель Б/);
       assert.match(info, /REPLAYGAIN_TRACK_GAIN/);
       assert.match(info, /-7\.60 dB/);
-      assert.ok(events.some((e) => e.channel === "yandexMusicMod.downloadProgress" && e.data.trackId === "1"));
+      const progressEvents = events.filter((e) => e.channel === "yandexMusicMod.downloadProgress" && e.data.trackId === "1");
+      assert.ok(progressEvents.length > 0);
+      assert.ok(progressEvents.some((e) => e.data.total === mp3Enc.length && e.data.loaded > 0));
     });
 
     await t.test("decrypts streaming flac with cover and metadata", async () => {
@@ -186,7 +188,60 @@ test("downloadTrack pipeline", async (t) => {
       writeSettings();
     });
 
+
+    await t.test("continues without cover when cover URL is unavailable", async () => {
+      const meta = makeMeta("10", "No Cover");
+      meta.coverUri = `http://127.0.0.1:${port}/missing-cover.jpg`;
+      const res = await handler({}, { url: `http://127.0.0.1:${port}/track-mp3-raw`, codec: "mp3", targetFormat: "mp3", transport: "raw" }, meta, outDir);
+      assert.equal(res.ok, true, res.error);
+      const info = probe(res.filePath);
+      assert.match(info, /Audio: mp3/);
+      assert.match(info, /title\s*: No Cover/);
+      assert.doesNotMatch(info, /attached pic/);
+    });
+
+    await t.test("sanitizes dangerous characters in output filename", async () => {
+      const meta = makeMeta("11", 'Bad/Name\\:*?"<>|');
+      meta.artists = [{ name: "Art/ist" }];
+      const res = await handler({}, { url: `http://127.0.0.1:${port}/track-mp3-raw`, codec: "mp3", targetFormat: "mp3", transport: "raw" }, meta, outDir);
+      assert.equal(res.ok, true, res.error);
+      assert.equal(path.dirname(res.filePath), outDir);
+      assert.ok(!/[\\/:*?"<>|]/.test(path.basename(res.filePath)));
+      assert.ok(fs.existsSync(res.filePath));
+    });
+
+    await t.test("settings IPC writes atomically and reads back", async () => {
+      const setHandler = handlers.get("yandexMusicMod.setStorageValue");
+      const getHandler = handlers.get("yandexMusicMod.getStorageValue");
+      assert.equal(typeof setHandler, "function");
+      assert.equal(typeof getHandler, "function");
+      setHandler({}, "download/embedCover", false);
+      assert.equal(await getHandler({}, "download/embedCover"), false);
+      const stored = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      assert.equal(stored["download/embedCover"], false);
+      assert.equal(fs.existsSync(`${settingsPath}.tmp`), false);
+      writeSettings();
+    });
+
+    await t.test("openDevTools IPC opens detached tools for focused window", async () => {
+      const openHandler = handlers.get("yandexMusicMod.openDevTools");
+      assert.equal(typeof openHandler, "function");
+      const calls = [];
+      const originalGetFocusedWindow = mockElectron.BrowserWindow.getFocusedWindow;
+      mockElectron.BrowserWindow.getFocusedWindow = () => ({ webContents: { openDevTools: (opts) => calls.push(opts) } });
+      try {
+        const res = await openHandler();
+        assert.equal(res.success, true);
+        assert.deepEqual(calls, [{ mode: "detach" }]);
+      } finally {
+        mockElectron.BrowserWindow.getFocusedWindow = originalGetFocusedWindow;
+      }
+    });
+
     await t.test("returns structured errors for bad input", async () => {
+      const originalError = console.error;
+      console.error = () => {};
+      try {
       const badUrl = await handler({}, { codec: "mp3", targetFormat: "mp3" }, makeMeta("6"), outDir);
       assert.equal(badUrl.ok, false);
       assert.match(badUrl.error, /ссылк/i);
@@ -202,6 +257,9 @@ test("downloadTrack pipeline", async (t) => {
       const empty = await handler({}, { url: `http://127.0.0.1:${port}/empty`, codec: "mp3", targetFormat: "mp3", transport: "raw" }, makeMeta("9"), outDir);
       assert.equal(empty.ok, false);
       assert.match(empty.error, /пустой/i);
+      } finally {
+        console.error = originalError;
+      }
     });
   } finally {
     Module._load = originalLoad;

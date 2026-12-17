@@ -138,6 +138,7 @@ export function Downloader() {
   const [currentTrackPercent, setCurrentTrackPercent] = useState(0);
   const [progressContext, setProgressContext] = useState({ index: 0, total: 1 });
   const previewWarningShownRef = useRef(false);
+  const fallbackWarningShownRef = useRef(false);
   const downloadCancelledRef = useRef(false);
   const activeTrackIdRef = useRef<string | null>(null);
 
@@ -314,6 +315,12 @@ export function Downloader() {
           description: "Проверьте вход в аккаунт Яндекс Музыки или доступность качества.",
         });
       }
+      if (downloadQuality === QualityEnum.LOSSLESS && downloadResult.format === "mp3" && !fallbackWarningShownRef.current) {
+        fallbackWarningShownRef.current = true;
+        toast.warning("FLAC недоступен — трек сохранён в MP3", {
+          description: "Сервер не выдал lossless для этого аккаунта или трека; включён автоматический fallback.",
+        });
+      }
       Sentry.metrics.count("tracks_downloaded", 1);
       await new Promise((resolve) => setTimeout(resolve, 30));
     }
@@ -345,6 +352,7 @@ export function Downloader() {
 
     downloadCancelledRef.current = false;
     previewWarningShownRef.current = false;
+    fallbackWarningShownRef.current = false;
     setIsDownloading(true);
     setDownloadProgress(0);
     setDownloadStatusText("Подготовка...");

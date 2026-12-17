@@ -164,8 +164,7 @@ async function updateQuality() {
   const enabled = (await window.yandexMusicMod.getStorageValue("autoBestQuality/enabled")) !== false;
   if (!enabled) return;
 
-  // Важно проверять именно cookie: именно её читает клиент 5.132+.
-  if (readPlayerQualityFromCookie() === "high_quality") return;
+  if (readPlayerQuality() === "high_quality") return;
 
   writePlayerQuality("high_quality");
   console.log("[auto-best-quality] set high_quality");

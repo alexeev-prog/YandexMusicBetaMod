@@ -1,7 +1,7 @@
 import { describe, expect, test, beforeEach } from "bun:test";
 import { createHmac } from "node:crypto";
 
-import { extractOAuthToken, getOAuthToken, getClientHeader, getSign } from "../../src/mod/features/utils/api";
+import { extractOAuthToken, getOAuthToken, getClientHeader, getSecretKey, getSign, getRuntimeInfo } from "../../src/mod/features/utils/api";
 
 const storage = new Map<string, string>();
 const cookieState = { value: "" };
@@ -93,6 +93,24 @@ describe("OAuth token extraction", () => {
 
   test("client header uses runtime version and platform", () => {
     expect(getClientHeader()).toBe("YandexMusicDesktopAppLinux/5.132.0");
+  });
+
+
+  test("falls back to localStorage when cookie is malformed, and handles nested object", () => {
+    cookieState.value = "oauth=%E0%A4%A"; // битый percent-encoding
+    storage.set("oauth", JSON.stringify({ value: { value: "nested-token" } }));
+    expect(getOAuthToken()).toBe("OAuth nested-token");
+  });
+
+  test("extracts token from accessToken/object variants", () => {
+    expect(extractOAuthToken({ access_token: "t1" })).toBe("t1");
+    expect(extractOAuthToken('"quoted-token"')).toBe("quoted-token");
+    expect(extractOAuthToken({ value: "" })).toBeNull();
+  });
+
+  test("returns platform runtime info and secret key", () => {
+    expect(getRuntimeInfo()).toEqual({ platform: "linux", version: "5.132.0" });
+    expect(getSecretKey()).toBe("uVNvVMAvdrvjtwN0VlhEt2");
   });
 
   test("HMAC signature matches reference implementation", async () => {

@@ -53,6 +53,10 @@ export function AutoBestQuality() {
   const handleQualityChange = (next: PlayerQuality) => {
     setQuality(next);
     writePlayerQuality(next);
+    if (next !== "high_quality" && autoBestQualityEnabled) {
+      setAutoBestQualityEnabled(false);
+      window.yandexMusicMod.setStorageValue("autoBestQuality/enabled", false);
+    }
     applyWithReload(`Качество звука: ${QUALITY_LABELS[next]}`);
   };
 

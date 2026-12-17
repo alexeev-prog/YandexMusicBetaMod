@@ -10,7 +10,7 @@ body:
   - type: input
     attributes:
       label: Версия мода и Яндекс Музыки
-      placeholder: "например: мод 2.3.0, Яндекс Музыка 5.112.0, Linux"
+      placeholder: "например: мод 0.3.0, Яндекс Музыка 5.112.0, Linux"
     validations:
       required: true
   - type: checkboxes

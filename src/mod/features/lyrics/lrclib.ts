@@ -1,7 +1,7 @@
 import type { LrclibRecord, LyricsFormat, TrackInfo } from "./types";
 
 const LRCLIB_API_URL = "https://lrclib.net/api";
-const LRCLIB_CLIENT = "YandexMusicBetaMod/2.3.0 (https://github.com/alexeev-prog/YandexMusicBetaMod)";
+const LRCLIB_CLIENT = "YandexMusicBetaMod/0.3.0 (https://github.com/alexeev-prog/YandexMusicBetaMod)";
 const REQUEST_TIMEOUT_MS = 4000;
 
 interface Candidate {
