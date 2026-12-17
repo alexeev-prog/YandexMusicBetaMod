@@ -1,76 +1,99 @@
 const electron = require("electron");
 const fs = require("fs");
+const fsp = fs.promises;
 const path = require("path");
-const process = require("process");
+const nodeCrypto = require("crypto");
+const { spawn } = require("child_process");
+const { Transform } = require("stream");
+const { pipeline } = require("stream/promises");
 const sanitize = require("sanitize-filename");
 const axios = require("axios");
-
-// ffmpeg-static (либа которая бандлит бинарники ffmpeg)
-const pathToFfmpeg = require("ffmpeg-static").replaceAll("app.asar", "app.asar.unpacked");
-const { exec } = require("child_process");
-console.log("bundled ffmpeg binary path:", pathToFfmpeg);
 
 const appFolder = electron.app.getPath("userData");
 const settingsFilePath = path.join(appFolder, "mod_settings.json");
 const defaultDownloadPath = path.join(appFolder, "Downloads");
+const USER_AGENT =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
-// Создание папки для хранения настроек пользователя
-fs.mkdir(appFolder, { recursive: true }, (err) => {
-  if (err) return console.error(err);
-  console.log("mod_settings directory created successfully!");
-});
-
-// Создание папки для загрузки треков
-fs.mkdir(defaultDownloadPath, { recursive: true }, (err) => {
-  if (err) return console.error(err);
-  console.log("Default download directory created successfully!");
-});
-
-if (!fs.existsSync(settingsFilePath)) {
-  // Initialize settings with default download path on first run
-  const initialSettings = {
-    downloadFolderPath: defaultDownloadPath,
-  };
-  fs.writeFileSync(settingsFilePath, JSON.stringify(initialSettings, null, 2));
-} else {
+function ensureDirSync(directory) {
   try {
-    const settings = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"));
-    // Set default download path if not already set
-    if (!settings.downloadFolderPath) {
-      settings.downloadFolderPath = defaultDownloadPath;
-      fs.writeFileSync(settingsFilePath, JSON.stringify(settings, null, 2));
-    }
-  } catch (e) {
-    // If settings file is corrupted, recreate with defaults
-    const initialSettings = {
-      downloadFolderPath: defaultDownloadPath,
-    };
-    fs.writeFileSync(settingsFilePath, JSON.stringify(initialSettings, null, 2));
+    fs.mkdirSync(directory, { recursive: true });
+  } catch (error) {
+    console.error("[Mod] Failed to create directory:", directory, error);
   }
 }
 
-// window API - запрос настроек пользователя
+function readSettings() {
+  try {
+    const raw = fs.readFileSync(settingsFilePath, "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSettings(settings) {
+  try {
+    ensureDirSync(appFolder);
+    const tempPath = `${settingsFilePath}.tmp`;
+    const serialized = JSON.stringify(settings, null, 2);
+    fs.writeFileSync(tempPath, serialized);
+    try {
+      fs.renameSync(tempPath, settingsFilePath);
+    } catch {
+      fs.writeFileSync(settingsFilePath, serialized);
+      fs.rmSync(tempPath, { force: true });
+    }
+  } catch (error) {
+    console.error("[Mod] Failed to write settings:", error);
+  }
+}
+
+function initializeSettings() {
+  ensureDirSync(appFolder);
+  ensureDirSync(defaultDownloadPath);
+
+  const settings = readSettings();
+  let changed = false;
+
+  if (!settings.downloadFolderPath) {
+    settings.downloadFolderPath = defaultDownloadPath;
+    changed = true;
+  } else {
+    ensureDirSync(settings.downloadFolderPath);
+  }
+
+  if (changed || !fs.existsSync(settingsFilePath)) {
+    writeSettings(settings);
+  }
+}
+
+initializeSettings();
+
+function notifyStorageUpdated(key, value) {
+  for (const window of electron.BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) {
+      window.webContents.send("yandexMusicMod.storageValueUpdated", key, value);
+    }
+  }
+}
+
 electron.ipcMain.handle("yandexMusicMod.getStorageValue", (_ev, key) => {
-  const settings = fs.readFileSync(settingsFilePath, "utf8") || "{}";
-  const parsed = JSON.parse(settings);
-  return parsed[key] !== undefined ? parsed[key] : null;
+  const settings = readSettings();
+  return settings[key] !== undefined ? settings[key] : null;
 });
 
-// window API - установка настроек пользователя
 electron.ipcMain.on("yandexMusicMod.setStorageValue", (_ev, key, value) => {
-  const settings = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"));
+  const settings = readSettings();
   settings[key] = value;
-  fs.writeFileSync(settingsFilePath, JSON.stringify(settings, null, 2));
-
-  electron.BrowserWindow.getAllWindows().forEach((window) =>
-    window.webContents.send("yandexMusicMod.storageValueUpdated", key, value),
-  );
+  writeSettings(settings);
+  notifyStorageUpdated(key, value);
 });
 
-// window API - выбор папки для загрузки треков
-electron.ipcMain.handle("yandexMusicMod.selectDownloadFolder", async (_ev) => {
+electron.ipcMain.handle("yandexMusicMod.selectDownloadFolder", async () => {
   const result = await electron.dialog.showOpenDialog({
-    properties: ["openDirectory"],
+    properties: ["openDirectory", "createDirectory"],
     title: "Выберите папку для загрузки треков",
   });
 
@@ -81,232 +104,481 @@ electron.ipcMain.handle("yandexMusicMod.selectDownloadFolder", async (_ev) => {
   return { success: true, path: result.filePaths[0] };
 });
 
-// window API - открытие папки для загрузки треков
-electron.ipcMain.handle("yandexMusicMod.openFolder", async (_ev, folderPath) => {
+async function openDirectory(folderPath) {
+  if (!folderPath) {
+    return { success: false, error: "Путь к папке не указан" };
+  }
+
   try {
-    await electron.openPath(folderPath);
+    ensureDirSync(folderPath);
+    const errorMessage = await electron.shell.openPath(folderPath);
+    if (errorMessage) {
+      return { success: false, error: errorMessage };
+    }
     return { success: true };
   } catch (error) {
-    console.error("Failed to open folder:", error);
-    return { success: false, error: error.message };
+    console.error("[Mod] Failed to open folder:", error);
+    return { success: false, error: String(error && error.message ? error.message : error) };
   }
+}
+
+electron.ipcMain.handle("yandexMusicMod.openFolder", async (_ev, folderPath) => openDirectory(folderPath));
+
+electron.ipcMain.handle("yandexMusicMod.openDownloadDirectory", async () => {
+  const settings = readSettings();
+  return openDirectory(settings.downloadFolderPath || defaultDownloadPath);
 });
 
-// window API - загрузка трека
-electron.ipcMain.handle(
-  "yandexMusicMod.downloadTrack",
-  async (_ev, downloadInfo, trackMeta, customDownloadPath = null) => {
-    console.log("Backend get download request: ", downloadInfo.url);
+electron.ipcMain.handle("yandexMusicMod.openSettingsFolder", async () => openDirectory(appFolder));
 
-    let saveFolder;
-    if (process.platform === "win32") {
-      saveFolder = process.env.USERPROFILE + "\\YandexMod Download";
-    } else {
-      saveFolder = (process.env.HOME || process.env.USERPROFILE) + "/YandexMod Download";
-    }
-
-    if (customDownloadPath) {
-      saveFolder = customDownloadPath;
-    } else {
-      try {
-        const settings = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"));
-        saveFolder = settings.downloadFolderPath || saveFolder;
-      } catch (e) {
-        console.error("Failed to parse settings:", e);
-      }
-    }
-
-    if (!fs.existsSync(saveFolder)) {
-      fs.mkdirSync(saveFolder, { recursive: true });
-    }
-
-    // Generate filename from trackMeta or use default
-    const fileExtension = downloadInfo.codec.includes("flac") ? "flac" : "mp3";
-    const trackFileName = sanitize(
-      `${trackMeta.artists.map((a) => a.name).join(", ")} - ${trackMeta.title} ${trackMeta.version || ""}`,
-    )
-      .trim()
-      .substring(0, 250);
-    const trackFilePath = path.join(saveFolder, `${trackFileName}.${fileExtension}`);
-    const trackTempFilePath = path.join(saveFolder, `${Math.random().toString(36).substring(2, 7)}.${fileExtension}`);
-    const trackCoverPath = path.join(saveFolder, `${trackFileName}.jpg`);
-
-    try {
-      // Download file using axios with arraybuffer response type
-      const response = await axios.get(downloadInfo.url, {
-        responseType: "arraybuffer",
-        validateStatus: () => true, // Following neverthrow integration pattern
-      });
-
-      if (response.status !== 200) {
-        console.error(`Download failed with status: ${response.status}`);
-        return { ok: false, error: "Download failed" };
-      }
-
-      // Decrypt the data using the decryptYandexAudio function
-      const decryptedData = await decryptYandexAudio(response.data, downloadInfo.key);
-
-      // Write decrypted data to file
-      fs.writeFile(trackFilePath, Buffer.from(decryptedData), (err) => {
-        if (err) {
-          console.error("Error saving decrypted file:", err);
-          return { ok: false, error: "Error saving decrypted file: " + err };
-        }
-        console.log("Download and Decryption Completed");
-      });
-
-      // 2. Copy/reencode audio using direct ffmpeg command
-      await new Promise((resolve, reject) => {
-        const ffmpegArgs = ["-i", JSON.stringify(trackFilePath), "-y", JSON.stringify(trackTempFilePath)];
-        const command = `${JSON.stringify(pathToFfmpeg)} ${ffmpegArgs.join(" ")}`;
-
-        console.log("Executing FFmpeg command:", command);
-
-        exec(command, (error, stdout, stderr) => {
-          if (error) {
-            console.error("FFmpeg stderr:", stderr);
-            console.error("FFmpeg error:", error);
-            reject(new Error(`FFmpeg process failed. Command: ${command}. Error: ${error.message}`));
-          } else {
-            resolve();
-          }
-        });
-      });
-
-      // Build ffmpeg arguments for adding metadata and cover
-      const ffmpegArgs = ["-i", JSON.stringify(trackTempFilePath)];
-
-      // === Download cover art ===
-      if (trackMeta.coverUri) {
-        try {
-          const url = `https://${trackMeta.coverUri.replaceAll("%%", "orig")}`;
-          const coverResponse = await axios.get(url, { responseType: "arraybuffer" });
-          fs.writeFileSync(trackCoverPath, coverResponse.data);
-
-          ffmpegArgs.push("-i", JSON.stringify(trackCoverPath));
-          ffmpegArgs.push("-map", "0:a", "-map", "1:v", "-y");
-        } catch (err) {
-          console.warn("Failed to download cover art:", err);
-        }
-      }
-
-      // Add metadata
-      ffmpegArgs.push("-c", "copy");
-      ffmpegArgs.push("-id3v2_version", "3");
-
-      if (trackMeta.title) {
-        ffmpegArgs.push("-metadata", JSON.stringify(`title=${trackMeta.title}`));
-      }
-      if (trackMeta.version) {
-        ffmpegArgs.push("-metadata", JSON.stringify(`subtitle=${trackMeta.version}`));
-      }
-      if (trackMeta.artists && trackMeta.artists.length > 0) {
-        ffmpegArgs.push("-metadata", JSON.stringify(`artist=${trackMeta.artists.map((a) => a.name).join("/")}`));
-      }
-      if (trackMeta.albums?.[0]?.title) {
-        ffmpegArgs.push("-metadata", JSON.stringify(`album=${trackMeta.albums[0].title}`));
-      }
-      if (trackMeta.albums?.[0]?.genre) {
-        ffmpegArgs.push("-metadata", JSON.stringify(`genre=${trackMeta.albums[0].genre}`));
-      }
-      if (trackMeta.albums?.[0]?.trackPosition?.index) {
-        ffmpegArgs.push("-metadata", JSON.stringify(`track=${trackMeta.albums[0].trackPosition.index}`));
-      }
-      if (trackMeta.albums?.[0]?.year) {
-        ffmpegArgs.push("-metadata", JSON.stringify(`date=${trackMeta.albums[0].year}`));
-      }
-      if (trackMeta.albums?.[0]?.releaseDate) {
-        ffmpegArgs.push("-metadata", JSON.stringify(`releaseDate=${trackMeta.albums[0].releaseDate}`));
-      }
-      ffmpegArgs.push("-metadata", JSON.stringify("encoded_by=yandexMusicMod"));
-
-      ffmpegArgs.push(JSON.stringify(trackFilePath));
-
-      console.log("ffmpegArgs", ffmpegArgs);
-
-      // Execute ffmpeg command to add metadata and cover
-      await new Promise((resolve, reject) => {
-        const command = `${pathToFfmpeg} ${ffmpegArgs.join(" ")}`;
-
-        console.log("Executing FFmpeg metadata command:", command);
-
-        exec(command, (error, stdout, stderr) => {
-          if (error) {
-            console.error("FFmpeg metadata stderr:", stderr);
-            console.error("FFmpeg metadata error:", error);
-            reject(new Error(`FFmpeg metadata process failed. Command: ${command}. Error: ${error.message}`));
-          } else {
-            // Clean up temporary files
-            if (fs.existsSync(trackTempFilePath)) {
-              fs.unlinkSync(trackTempFilePath);
-            }
-
-            resolve();
-          }
-        });
-
-        console.log("Download completed.");
-      });
-    } catch (err) {
-      console.error("Download or decryption failed:", err);
-      return { ok: false, error: "Download or decryption failed: " + err };
-    }
-
-    return { ok: true };
-  },
-);
-
-// window API - открытие папки для загрузки треков
-electron.ipcMain.on("yandexMusicMod.openDownloadDirectory", (_ev) => {
-  let saveFolder;
-  if (process.platform === "win32") {
-    saveFolder = process.env.USERPROFILE + "\\YandexMod Download";
-  } else {
-    saveFolder = (process.env.HOME || process.env.USERPROFILE) + "/YandexMod Download";
-  }
-
-  if (customDownloadPath) {
-    saveFolder = customDownloadPath;
-  } else {
-    try {
-      const settings = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"));
-      saveFolder = settings.downloadFolderPath || saveFolder;
-    } catch (e) {
-      console.log("failed to parse settings", e)
-    }
-  }
-
-  await electron.openPath(saveFolder)
+electron.ipcMain.handle("yandexMusicMod.openDevTools", async () => {
+  const windows = electron.BrowserWindow.getAllWindows().filter((window) => window && !window.isDestroyed());
+  const target = electron.BrowserWindow.getFocusedWindow() || windows[0];
+  if (!target) return { success: false, error: "Окно приложения не найдено" };
+  target.webContents.openDevTools({ mode: "detach" });
+  return { success: true };
 });
 
-// window API - универсальный axios запрос
-electron.ipcMain.handle("yandexMusicMod.axios", async (_ev, config) => {
-  const client = axios.create({
+electron.ipcMain.handle("yandexMusicMod.resetSettings", async () => {
+  writeSettings({ downloadFolderPath: defaultDownloadPath });
+  notifyStorageUpdated("__settings_reset__", true);
+  return { success: true };
+});
+
+function getFfmpegPath() {
+  const ffmpegStatic = String(require("ffmpeg-static"));
+  const unpackedPath = ffmpegStatic.replaceAll("app.asar", "app.asar.unpacked");
+  if (fs.existsSync(unpackedPath)) return unpackedPath;
+  if (fs.existsSync(ffmpegStatic)) return ffmpegStatic;
+  return unpackedPath;
+}
+
+function runProcess(binary, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn(binary, args, {
+        windowsHide: true,
+        ...options,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      reject(error);
+      return;
+    }
+
+    let stdout = "";
+    let stderr = "";
+
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) {
+        resolve({ stdout, stderr });
+      } else {
+        reject(new Error(`ffmpeg exited with code ${code}: ${stderr.slice(-2000)}`));
+      }
+    });
+  });
+}
+
+function createDecryptor(key) {
+  if (typeof key !== "string" || !/^[0-9a-f]+$/i.test(key) || key.length !== 32) {
+    throw new Error("Некорректный ключ расшифровки");
+  }
+  return nodeCrypto.createDecipheriv("aes-128-ctr", Buffer.from(key, "hex"), Buffer.alloc(16));
+}
+
+async function downloadAudioToFile(url, destination, { key, onProgress } = {}) {
+  const response = await axios.get(url, {
+    responseType: "stream",
+    timeout: 180_000,
+    maxRedirects: 5,
+    headers: {
+      "User-Agent": USER_AGENT,
+      Accept: "*/*",
+      "Accept-Encoding": "identity",
+    },
     validateStatus: () => true,
   });
 
-  const response = await client(config);
+  if (response.status !== 200) {
+    response.data?.destroy?.();
+    throw new Error(`Сервер вернул HTTP ${response.status}`);
+  }
 
-  return {
-    success: true,
-    data: response.data,
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers,
-  };
-});
+  const total = Number(response.headers?.["content-length"]) || 0;
+  let loaded = 0;
+  let lastProgressAt = 0;
+  const progress = new Transform({
+    transform(chunk, _encoding, callback) {
+      loaded += chunk.length;
+      const now = Date.now();
+      if (onProgress && (now - lastProgressAt > 120 || (total > 0 && loaded >= total))) {
+        lastProgressAt = now;
+        onProgress(loaded, total);
+      }
+      callback(null, chunk);
+    },
+  });
 
-// Функция для расшифровки зашифрованного трека
-async function decryptYandexAudio(encryptedData, secretKey) {
-  const hexToUint8Array = (hexString) => new Uint8Array(hexString.match(/.{1,2}/g).map((byte) => parseInt(byte, 16)));
-  const cryptoKey = await crypto.subtle.importKey("raw", hexToUint8Array(secretKey), { name: "AES-CTR" }, false, [
-    "encrypt",
-    "decrypt",
-  ]);
+  const streams = [response.data, progress];
+  if (key) streams.push(createDecryptor(key));
+  streams.push(fs.createWriteStream(destination));
 
-  let counter = new Uint8Array(16);
-  return crypto.subtle.decrypt({ name: "AES-CTR", counter, length: 128 }, cryptoKey, encryptedData);
+  try {
+    await pipeline(...streams);
+  } catch (error) {
+    response.data?.destroy?.();
+    throw error;
+  }
+
+  return { bytes: loaded, total };
 }
 
-// Discord RPC (из-за того, что main.js не бандлится а просто добавляется в оригинальный index.js, все импорты приходится делать вручную. Строчка ниже просто заменится на содержимое файла src\mod\features\utils\discordRPC.js)
+function truncateUtf8(value, maxBytes) {
+  let result = "";
+  let bytes = 0;
+  for (const char of value) {
+    const charBytes = Buffer.byteLength(char);
+    if (bytes + charBytes > maxBytes) break;
+    result += char;
+    bytes += charBytes;
+  }
+  return result;
+}
+
+function getDownloadUrl(downloadInfo) {
+  if (!downloadInfo) return null;
+  if (typeof downloadInfo.url === "string" && downloadInfo.url.length > 0) return downloadInfo.url;
+  if (Array.isArray(downloadInfo.urls) && typeof downloadInfo.urls[0] === "string") return downloadInfo.urls[0];
+  return null;
+}
+
+function resolveCodecInfo(codec, targetFormat, targetBitrate) {
+  const normalizedCodec = String(codec || "mp3").toLowerCase();
+  const bitrate = Number.isFinite(Number(targetBitrate)) ? Number(targetBitrate) : undefined;
+  const mp3Transcode = () => {
+    const kbps = bitrate ? Math.max(64, Math.min(320, Math.round(bitrate / 1000))) : 192;
+    return {
+      extension: ".mp3",
+      format: "mp3",
+      audioArgs: ["-c:a", "libmp3lame", "-b:a", `${kbps}k`],
+      formatArgs: [],
+    };
+  };
+
+  if (normalizedCodec.includes("flac")) {
+    if (targetFormat === "mp3") return mp3Transcode();
+    const fromMp4 = normalizedCodec.includes("mp4");
+    return {
+      extension: ".flac",
+      format: "flac",
+      audioArgs: fromMp4 ? ["-c:a", "flac", "-compression_level", "8"] : ["-c:a", "copy"],
+      formatArgs: fromMp4 ? ["-f", "flac"] : [],
+    };
+  }
+
+  if (normalizedCodec.includes("mp3") && targetFormat !== "flac") {
+    return { extension: ".mp3", format: "mp3", audioArgs: ["-c:a", "copy"], formatArgs: [] };
+  }
+
+  if (targetFormat === "mp3") return mp3Transcode();
+
+  if (normalizedCodec.startsWith("aac") || normalizedCodec.startsWith("he-aac")) {
+    const fromMp4 = normalizedCodec.includes("mp4");
+    return {
+      extension: fromMp4 ? ".m4a" : ".aac",
+      format: "aac",
+      audioArgs: ["-c:a", "copy"],
+      formatArgs: [],
+    };
+  }
+
+  return { extension: ".mp3", format: "mp3", audioArgs: ["-c:a", "copy"], formatArgs: [] };
+}
+
+function buildMetadataArgs(trackMeta, { replayGain = false, r128 = null } = {}) {
+  const args = [];
+  const meta = trackMeta && typeof trackMeta === "object" ? trackMeta : {};
+  const artists = Array.isArray(meta.artists)
+    ? meta.artists
+        .map((artist) => (typeof artist === "string" ? artist : artist && artist.name))
+        .filter((name) => typeof name === "string" && name.trim().length > 0)
+    : [];
+  const album = Array.isArray(meta.albums) && meta.albums[0] ? meta.albums[0] : {};
+  const version = meta.version || meta.versionTitle;
+
+  const add = (key, value) => {
+    if (value === undefined || value === null) return;
+    const stringValue = String(value).replace(/\0/g, "").trim();
+    if (!stringValue) return;
+    args.push("-metadata", `${key}=${stringValue}`);
+  };
+
+  add("title", meta.title);
+  add("subtitle", version);
+  add("artist", artists.join(", "));
+  add("album_artist", artists.join(", "));
+  add("album", album.title);
+  add("genre", album.genre || meta.genre);
+  add("date", album.year || (typeof album.releaseDate === "string" ? album.releaseDate.slice(0, 4) : undefined));
+  add("track", album.trackPosition && album.trackPosition.index);
+  add("disc", album.trackPosition && album.trackPosition.volume);
+  if (meta.id) add("comment", `https://music.yandex.ru/track/${meta.id}`);
+  add("encoded_by", "YandexMusicMod");
+
+  if (replayGain && r128 && typeof r128 === "object") {
+    const integrated = Number(r128.i);
+    const truePeak = Number(r128.tp);
+    if (Number.isFinite(integrated)) {
+      const gainDb = -18 - integrated;
+      add("REPLAYGAIN_TRACK_GAIN", `${gainDb.toFixed(2)} dB`);
+      add("REPLAYGAIN_REFERENCE_LOUDNESS", "89.0 dB");
+      if (Number.isFinite(truePeak)) {
+        add("REPLAYGAIN_TRACK_PEAK", Math.pow(10, truePeak / 20).toFixed(4));
+      }
+    }
+  }
+
+  return args;
+}
+
+async function downloadCover(trackMeta, coverTempPath) {
+  const meta = trackMeta && typeof trackMeta === "object" ? trackMeta : {};
+  const coverUri = meta.coverUri || (Array.isArray(meta.albums) && meta.albums[0] && meta.albums[0].coverUri);
+  if (!coverUri) return false;
+
+  let url = String(coverUri);
+  if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+  url = url.replaceAll("%%", "orig");
+
+  const response = await axios.get(url, {
+    responseType: "arraybuffer",
+    timeout: 15_000,
+    maxRedirects: 5,
+    headers: { "User-Agent": USER_AGENT, Accept: "image/*" },
+    validateStatus: () => true,
+  });
+
+  if (response.status !== 200 || !response.data || response.data.byteLength < 32) return false;
+
+  await fsp.writeFile(coverTempPath, Buffer.from(response.data));
+  return true;
+}
+
+function buildFfmpegArgs({ inputPath, coverPath, outputPath, codecInfo, metadataArgs, embedMetadata }) {
+  const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", inputPath];
+  const hasCover = Boolean(coverPath);
+
+  if (hasCover) {
+    args.push("-i", coverPath, "-map", "0:a:0", "-map", "1:v:0");
+  } else {
+    args.push("-map", "0:a:0");
+  }
+
+  args.push(...codecInfo.audioArgs);
+
+  if (hasCover) {
+    args.push("-c:v", "mjpeg", "-disposition:v:0", "attached_pic");
+  }
+
+  if (embedMetadata) {
+    args.push(...metadataArgs);
+  }
+
+  if (codecInfo.extension === ".mp3") {
+    args.push("-id3v2_version", "3");
+  }
+
+  args.push(...codecInfo.formatArgs);
+  args.push(outputPath);
+  return args;
+}
+
+electron.ipcMain.handle(
+  "yandexMusicMod.downloadTrack",
+  async (event, downloadInfo, trackMeta, customDownloadPath = null) => {
+    const tempFiles = [];
+    const trackIdForLog = trackMeta && trackMeta.id ? String(trackMeta.id) : "unknown";
+
+    try {
+      const url = getDownloadUrl(downloadInfo);
+      if (!url) throw new Error("Не найдена ссылка на аудиофайл");
+
+      const settings = readSettings();
+      const saveFolder = path.resolve(
+        String(customDownloadPath || settings.downloadFolderPath || defaultDownloadPath),
+      );
+      await fsp.mkdir(saveFolder, { recursive: true });
+
+      const embedCover = settings["download/embedCover"] !== false;
+      const embedMetadata = settings["download/embedMetadata"] !== false;
+      const embedReplayGain = settings["download/embedReplayGain"] !== false;
+      const targetFormat = downloadInfo && downloadInfo.targetFormat;
+      const targetBitrate = downloadInfo && downloadInfo.targetBitrate;
+      const codecInfo = resolveCodecInfo(downloadInfo && downloadInfo.codec, targetFormat, targetBitrate);
+
+      const meta = trackMeta && typeof trackMeta === "object" ? trackMeta : {};
+      const artistNames = Array.isArray(meta.artists)
+        ? meta.artists
+            .map((artist) => (typeof artist === "string" ? artist : artist && artist.name))
+            .filter(Boolean)
+            .join(", ")
+        : "";
+      const version = meta.version || meta.versionTitle;
+      const titleWithVersion = [meta.title, version ? `(${version})` : ""]
+        .filter((part) => typeof part === "string" && part.trim().length > 0)
+        .join(" ");
+      const rawName = [artistNames, titleWithVersion]
+        .filter((part) => typeof part === "string" && part.trim().length > 0)
+        .join(" - ");
+      const safeBase = truncateUtf8(
+        (sanitize(rawName).trim() || `track-${meta.id || Date.now()}`).replace(/[. ]+$/g, ""),
+        180,
+      );
+      const finalPath = path.join(saveFolder, `${safeBase}${codecInfo.extension}`);
+
+      const randomSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const rawTempPath = path.join(saveFolder, `.ym-audio-${randomSuffix}.bin`);
+      const coverTempPath = path.join(saveFolder, `.ym-cover-${randomSuffix}.img`);
+      const outputTempPath = path.join(saveFolder, `.ym-output-${randomSuffix}${codecInfo.extension}`);
+      tempFiles.push(rawTempPath, coverTempPath, outputTempPath);
+
+      const requiresDecryption =
+        (downloadInfo && downloadInfo.transport === "encraw") ||
+        Boolean(downloadInfo && downloadInfo.key);
+      if (requiresDecryption && !downloadInfo.key) {
+        throw new Error("Не получен ключ расшифровки трека");
+      }
+
+      const sender = event && event.sender;
+      const sendProgress = (loaded, total) => {
+        if (!sender || sender.isDestroyed()) return;
+        sender.send("yandexMusicMod.downloadProgress", {
+          trackId: trackIdForLog,
+          loaded,
+          total,
+        });
+      };
+
+      const downloadResult = await downloadAudioToFile(url, rawTempPath, {
+        key: requiresDecryption ? downloadInfo.key : undefined,
+        onProgress: sendProgress,
+      });
+
+      if (downloadResult.bytes < 64) throw new Error("Получен пустой аудиофайл");
+
+      const metadataArgs = buildMetadataArgs(meta, {
+        replayGain: embedReplayGain,
+        r128: downloadInfo && downloadInfo.r128,
+      });
+      const isDirectCopy =
+        !embedCover &&
+        !embedMetadata &&
+        codecInfo.audioArgs.join(",") === "-c:a,copy" &&
+        codecInfo.formatArgs.length === 0;
+
+      if (isDirectCopy) {
+        await fsp.rm(finalPath, { force: true }).catch(() => {});
+        await fsp.rename(rawTempPath, finalPath);
+      } else {
+        let coverPath = null;
+        if (embedCover) {
+          try {
+            if (await downloadCover(meta, coverTempPath)) {
+              coverPath = coverTempPath;
+            }
+          } catch (error) {
+            console.warn("[Download] Cover download failed, continuing without cover:", error);
+          }
+        }
+
+        const ffmpegPath = getFfmpegPath();
+        if (!fs.existsSync(ffmpegPath)) {
+          throw new Error(`ffmpeg не найден по пути ${ffmpegPath}`);
+        }
+
+        const runFfmpeg = async (withCover) => {
+          const args = buildFfmpegArgs({
+            inputPath: rawTempPath,
+            coverPath: withCover ? coverPath : null,
+            outputPath: outputTempPath,
+            codecInfo,
+            metadataArgs,
+            embedMetadata,
+          });
+          await runProcess(ffmpegPath, args);
+        };
+
+        try {
+          await runFfmpeg(Boolean(coverPath));
+        } catch (error) {
+          if (coverPath) {
+            console.warn("[Download] ffmpeg failed with cover, retrying without cover:", error);
+            await runFfmpeg(false);
+          } else {
+            throw error;
+          }
+        }
+
+        if (!fs.existsSync(outputTempPath) || fs.statSync(outputTempPath).size < 64) {
+          throw new Error("ffmpeg не создал итоговый файл");
+        }
+
+        await fsp.rm(finalPath, { force: true }).catch(() => {});
+        await fsp.rename(outputTempPath, finalPath);
+      }
+
+      return {
+        ok: true,
+        filePath: finalPath,
+        fileName: path.basename(finalPath),
+        format: codecInfo.format,
+        codec: downloadInfo && downloadInfo.codec,
+        bytes: downloadResult.bytes,
+        quality: downloadInfo && downloadInfo.quality,
+      };
+    } catch (error) {
+      console.error("[Download] Failed:", error);
+      return { ok: false, error: String(error && error.message ? error.message : error) };
+    } finally {
+      for (const file of tempFiles) {
+        try {
+          await fsp.rm(file, { force: true });
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+    }
+  },
+);
+
+electron.ipcMain.handle("yandexMusicMod.axios", async (_ev, config) => {
+  try {
+    const client = axios.create({ validateStatus: () => true });
+    const response = await client(config);
+
+    return {
+      success: true,
+      data: response.data,
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: String(error && error.message ? error.message : error),
+    };
+  }
+});
+
+// Discord RPC (из-за того, что main.js не бандлится, а просто добавляется в оригинальный index.js,
+// импорты приходится делать вручную. Строчка ниже заменится на содержимое discordRPC.js)
 mod_require("discordRPC");

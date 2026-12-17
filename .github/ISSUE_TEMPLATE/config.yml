@@ -1,2 +1,8 @@
 blank_issues_enabled: false
-contact_links: []
+contact_links:
+  - name: Релизы форка
+    url: https://github.com/alexeev-prog/YandexMusicBetaMod/releases/latest
+    about: Скачать последнюю версию мода
+  - name: Исходный код форка
+    url: https://github.com/alexeev-prog/YandexMusicBetaMod
+    about: Репозиторий форка

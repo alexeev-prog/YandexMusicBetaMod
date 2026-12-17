@@ -1,4 +1,8 @@
 {
-  "modStable": "2.2.0",
-  "downloadUrl": "https://github.com/Stephanzion/YandexMusicBetaMod/releases/latest"
+  "modStable": "2.4.0",
+  "downloadUrl": "https://github.com/alexeev-prog/YandexMusicBetaMod/releases/latest",
+  "repository": "https://github.com/alexeev-prog/YandexMusicBetaMod",
+  "upstream": "https://github.com/Stephanzion/YandexMusicBetaMod",
+  "minYandexMusicVersion": "5.112.0",
+  "testedYandexMusicVersion": "5.132.0"
 }

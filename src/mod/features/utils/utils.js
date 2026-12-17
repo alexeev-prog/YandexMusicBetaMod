@@ -1,9 +1,9 @@
 const YandexApiOnRequestHandlers = [];
 const YandexApiOnResponseHandlers = [];
-const originalFetch = window.fetch;
+const originalFetch = window.fetch.bind(window);
 
 // отключить попытку отправки аналитики. Она и так заблочена, но без этого будет сыпать ошибками в консоль
-navigator.sendBeacon = function (...args) {
+navigator.sendBeacon = function () {
   return true;
 };
 
@@ -11,89 +11,130 @@ navigator.sendBeacon = function (...args) {
   const originalAppendChild = document.head.appendChild;
 
   document.head.appendChild = function (element) {
-    // Проверяем, что это script элемент
     if (element instanceof HTMLScriptElement) {
       const src = element.src || "";
-
-      // Проверяем URL
       if (
         src.includes("https://yandex.ru/ads/system/adsdk.js") ||
         src.includes("https://mc.yandex.ru/metrika/tag.js")
       ) {
         console.log("Заблокирована попытка добавить Yandex скрипт:", src);
-        return true; // Возвращаем true как указано в требованиях
+        return element;
       }
     }
 
-    // Для всех остальных элементов используем оригинальный метод
     return originalAppendChild.call(this, element);
   };
 })();
 
-export function initFetchInterceptor() {
-  window.fetch = function (...args) {
-    var request = [...args][0];
-
-    // отключить попытку отправки аналитики. Она и так заблочена, но без этого будет сыпать ошибками в консоль
-    if (
-      request &&
-      request.url &&
-      (request.url.includes("log.strm.yandex.ru") ||
-        request.url.includes("api.music.yandex.net/dynamic-pages/trigger/polling"))
-    ) {
-      return new Promise((resolve) => resolve(new Response()));
-    }
-
-    if (request && request.url && request.url.startsWith("https://api.music.yandex.net"))
-      return yandexApiFetch(...args);
-
-    try {
-      return originalFetch(...args);
-    } catch (e) {}
-  };
+function isBlockedAnalyticsUrl(url) {
+  return (
+    url.includes("log.strm.yandex.ru") ||
+    url.includes("api.music.yandex.net/dynamic-pages/trigger/polling") ||
+    url.includes("telemetry.music.yandex.net")
+  );
 }
 
-const yandexApiFetch = async function (...args) {
-  let [resource, config] = args;
+function isYandexApiUrl(url) {
+  return /^https:\/\/api\.music\.yandex\.(?:net|ru|com|kz|by|uz)(?:\/|$)/.test(url);
+}
 
-  console.log(`[YandexApiFetch] new request: ${resource.url}`, resource.headers);
-
-  if (YandexApiOnRequestHandlers.find((x) => resource.url.includes(x.url))) {
-    for (var i = 0; i < YandexApiOnRequestHandlers.length; i++) {
-      if (!resource.url.includes(YandexApiOnRequestHandlers[i].url)) continue;
-      var requestOverride = await YandexApiOnRequestHandlers[i].handler(resource);
-      if (!requestOverride) continue;
-      args.resource = requestOverride;
-      resource = requestOverride;
-    }
+async function yandexApiFetch(resource, config) {
+  const requestUrl = typeof resource === "string" ? resource : resource?.url;
+  if (isBlockedAnalyticsUrl(requestUrl)) {
+    return new Response(null, { status: 204 });
   }
 
-  if (YandexApiOnResponseHandlers.find((x) => resource.url.includes(x.url))) {
-    const response = await originalFetch(resource);
-    const clonedResponse = response.clone();
-    const data = await clonedResponse.json();
+  let finalRequest = resource;
+  let finalConfig = config;
 
-    let resp = data;
+  const matchingRequestHandlers = YandexApiOnRequestHandlers.filter((entry) => requestUrl.includes(entry.url));
+  const matchingResponseHandlers = YandexApiOnResponseHandlers.filter((entry) => requestUrl.includes(entry.url));
 
-    for (var i = 0; i < YandexApiOnResponseHandlers.length; i++) {
-      if (resource.url.includes(YandexApiOnResponseHandlers[i].url)) {
-        resp = await YandexApiOnResponseHandlers[i].handler({
-          url: resource.url,
-          data: resp,
-        });
+  if (matchingRequestHandlers.length > 0) {
+    if (typeof resource === "string") {
+      try {
+        finalRequest = new Request(resource, config);
+        finalConfig = undefined;
+      } catch {
+        finalRequest = resource;
       }
     }
 
-    if (resp) {
-      const modifiedResponse = new Response(JSON.stringify(resp));
-      return modifiedResponse;
+    for (const entry of matchingRequestHandlers) {
+      try {
+        const override = await entry.handler(finalRequest);
+        if (!override) continue;
+        if (override instanceof Response) return override;
+        if (override instanceof Request) {
+          finalRequest = override;
+        } else if (typeof override === "string") {
+          finalRequest = override;
+        }
+      } catch (error) {
+        console.error("[YandexApiFetch] Request handler failed:", entry.url, error);
+      }
     }
-
-    return new Response(JSON.stringify(data));
   }
 
-  return originalFetch(resource);
-};
+  if (matchingResponseHandlers.length === 0) {
+    return originalFetch(finalRequest, finalConfig);
+  }
+
+  const response = await originalFetch(finalRequest, finalConfig);
+  if (!response.ok) return response;
+
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType && !contentType.toLowerCase().includes("json")) {
+    return response;
+  }
+
+  let data;
+  try {
+    data = await response.clone().json();
+  } catch {
+    return response;
+  }
+
+  let result = data;
+  for (const entry of matchingResponseHandlers) {
+    try {
+      const updated = await entry.handler({ url: requestUrl, data: result });
+      if (updated !== undefined && updated !== null) {
+        result = updated;
+      }
+    } catch (error) {
+      console.error("[YandexApiFetch] Response handler failed:", entry.url, error);
+    }
+  }
+
+  const headers = new Headers(response.headers);
+  headers.set("content-type", "application/json; charset=utf-8");
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+
+  return new Response(JSON.stringify(result), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+export function initFetchInterceptor() {
+  window.fetch = function (...args) {
+    const resource = args[0];
+    const requestUrl = typeof resource === "string" ? resource : resource?.url;
+
+    if (requestUrl && isBlockedAnalyticsUrl(requestUrl)) {
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+
+    if (requestUrl && isYandexApiUrl(requestUrl)) {
+      return yandexApiFetch(resource, args[1]);
+    }
+
+    return originalFetch(...args);
+  };
+}
 
 export const onYandexApiRequest = function (urlMatch, handler) {
   YandexApiOnRequestHandlers.push({

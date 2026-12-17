@@ -1,4 +1,4 @@
-import { createContext, ReactNode, use, useEffect, useState } from "react";
+import { createContext, use, useEffect, useState, type ReactNode } from "react";
 
 type ThemeType = {
   theme: string;
@@ -6,6 +6,14 @@ type ThemeType = {
 };
 
 export const ThemeContext = createContext<ThemeType | null>(null);
+
+function detectAppTheme(): string | null {
+  const html = document.documentElement;
+  const body = document.body;
+  if (html.classList.contains("ym-dark-theme") || body?.classList.contains("ym-dark-theme")) return "dark";
+  if (html.classList.contains("ym-light-theme") || body?.classList.contains("ym-light-theme")) return "light";
+  return null;
+}
 
 export function ThemeProvider({
   children,
@@ -16,30 +24,53 @@ export function ThemeProvider({
   defaultTheme?: string;
   storageKey?: string;
 }) {
-  const [theme, setTheme] = useState(() => localStorage.getItem(storageKey) ?? defaultTheme);
+  const [theme, setThemeState] = useState(() => localStorage.getItem(storageKey) ?? defaultTheme);
 
   useEffect(() => {
     const root = window.document.documentElement;
 
-    root.classList.remove("light", "dark");
+    const applyTheme = () => {
+      let isDark: boolean;
+      if (theme === "dark") {
+        isDark = true;
+      } else if (theme === "light") {
+        isDark = false;
+      } else {
+        const appTheme = detectAppTheme();
+        if (appTheme) {
+          isDark = appTheme === "dark";
+        } else {
+          isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        }
+      }
 
-    if (theme === "system") {
-      const systemTheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      root.classList.toggle("dark", isDark);
+      root.classList.toggle("light", !isDark);
+    };
 
-      root.classList.add(systemTheme);
-      return;
-    }
+    applyTheme();
 
-    root.classList.add(theme);
+    if (theme !== "system") return;
+
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const observer = new MutationObserver(applyTheme);
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    if (document.body) observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    media.addEventListener("change", applyTheme);
+
+    return () => {
+      observer.disconnect();
+      media.removeEventListener("change", applyTheme);
+    };
   }, [theme]);
 
   return (
     <ThemeContext
       value={{
         theme,
-        setTheme: (theme: string) => {
-          localStorage.setItem(storageKey, theme);
-          setTheme(theme);
+        setTheme: (nextTheme: string) => {
+          localStorage.setItem(storageKey, nextTheme);
+          setThemeState(nextTheme);
         },
       }}
     >

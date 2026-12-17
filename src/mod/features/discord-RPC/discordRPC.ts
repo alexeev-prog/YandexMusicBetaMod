@@ -3,6 +3,20 @@ import * as Sentry from "@sentry/react";
 
 let isRpcEnabled = true;
 let showModButton = true;
+let lastLoggedError = "";
+let lastLoggedAt = 0;
+
+function logPlayerError(message: string, error: string) {
+  const now = Date.now();
+  if (lastLoggedError === error && now - lastLoggedAt < 15_000) return;
+  lastLoggedError = error;
+  lastLoggedAt = now;
+
+  if (error === "upgrade_promocode") return;
+
+  console.warn(`[DiscordRPC] ${message}:`, error);
+  Sentry.captureException(message, { extra: { error } });
+}
 
 // Функция для получения состояния плеера из окна приложения. Её вызывает main процесс - src\mod\main.js
 window.__getPlayerState = () => {
@@ -11,40 +25,23 @@ window.__getPlayerState = () => {
   const isPlayingRequest = isPlaying();
 
   if (trackMetaRequest.isErr()) {
-    if (trackMetaRequest.error !== "upgrade_promocode") {
-      Sentry.captureException("Error getting track meta:", { extra: { trackMetaRequest: trackMetaRequest.error } });
-      console.error("Error getting track meta:", trackMetaRequest.error);
-    }
-    return {
-      enabled: isRpcEnabled,
-      showModButton: showModButton,
-      data: null,
-    };
+    logPlayerError("Error getting track meta", trackMetaRequest.error);
+    return { enabled: isRpcEnabled, showModButton, data: null };
   }
 
   if (playbackRequest.isErr()) {
-    Sentry.captureException("Error getting player progress:", { extra: { playbackRequest: playbackRequest.error } });
-    console.error("Error getting player progress:", playbackRequest.error);
-    return {
-      enabled: isRpcEnabled,
-      showModButton: showModButton,
-      data: null,
-    };
+    logPlayerError("Error getting player progress", playbackRequest.error);
+    return { enabled: isRpcEnabled, showModButton, data: null };
   }
 
   if (isPlayingRequest.isErr()) {
-    Sentry.captureException("Error getting isPlaying:", { extra: { isPlayingRequest: isPlayingRequest.error } });
-    console.error("Error getting isPlaying:", isPlayingRequest.error);
-    return {
-      enabled: isRpcEnabled,
-      showModButton: showModButton,
-      data: null,
-    };
+    logPlayerError("Error getting isPlaying", isPlayingRequest.error);
+    return { enabled: isRpcEnabled, showModButton, data: null };
   }
 
   return {
     enabled: isRpcEnabled,
-    showModButton: showModButton,
+    showModButton,
     data: {
       trackMeta: trackMetaRequest.value,
       playback: playbackRequest.value,
@@ -54,11 +51,11 @@ window.__getPlayerState = () => {
 };
 
 window.yandexMusicMod.onStorageChanged((key: string, value: any) => {
-  if (key === "discordRPC/enabled" && value !== isRpcEnabled) isRpcEnabled = value;
-  if (key === "discordRPC/showModButton" && value !== showModButton) showModButton = value;
+  if (key === "discordRPC/enabled") isRpcEnabled = value !== false;
+  if (key === "discordRPC/showModButton") showModButton = value !== false;
 });
 
 (async () => {
-  isRpcEnabled = (await window.yandexMusicMod.getStorageValue("discordRPC/enabled")) === false ? false : true;
-  showModButton = (await window.yandexMusicMod.getStorageValue("discordRPC/showModButton")) === false ? false : true;
+  isRpcEnabled = (await window.yandexMusicMod.getStorageValue("discordRPC/enabled")) !== false;
+  showModButton = (await window.yandexMusicMod.getStorageValue("discordRPC/showModButton")) !== false;
 })();

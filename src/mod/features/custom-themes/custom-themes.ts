@@ -8,12 +8,13 @@ let customThemeEnabled = false;
 let customThemeAccent = "#4A9EFF";
 
 async function updateTheme() {
-  const enabled = (await window.yandexMusicMod.getStorageValue("custom-themes/enabled")) === true ? true : false;
+  const enabled = (await window.yandexMusicMod.getStorageValue("custom-themes/enabled")) === true;
   const accent = await window.yandexMusicMod.getStorageValue("custom-themes/accent");
   const playerColorsReplaceEnabled =
-    (await window.yandexMusicMod.getStorageValue("custom-themes/playerColorsReplace")) === false ? false : true;
-  const disableVibeAnimation = await window.yandexMusicMod.getStorageValue("custom-themes/disableVibeAnimation");
-  const disableExplicitMark = await window.yandexMusicMod.getStorageValue("custom-themes/disableExplicitMark");
+    (await window.yandexMusicMod.getStorageValue("custom-themes/playerColorsReplace")) !== false;
+  const disableVibeAnimation = (await window.yandexMusicMod.getStorageValue("custom-themes/disableVibeAnimation")) === true;
+  const disableExplicitMark =
+    (await window.yandexMusicMod.getStorageValue("custom-themes/disableExplicitMark")) === true;
   const hiddenMenuItems = (await window.yandexMusicMod.getStorageValue("custom-themes/hideMenuItems")) || [];
 
   console.log("[custom-themes]", {
@@ -26,18 +27,19 @@ async function updateTheme() {
   });
 
   customThemeEnabled = enabled;
-  customThemeAccent = accent;
+  customThemeAccent = typeof accent === "string" && accent.length > 0 ? accent : "#4A9EFF";
+
 
   document.getElementById(stylesheetName)?.remove();
 
-  if (enabled && accent) {
+  if (enabled) {
     const styleSheet = document.createElement("style");
     styleSheet.id = stylesheetName;
     styleSheet.innerHTML = customStyles;
 
     styleSheet.innerHTML += `
       :root {
-        --yandexMusicModAccent: ${accent};
+        --yandexMusicModAccent: ${customThemeAccent};
       }`;
 
     if (playerColorsReplaceEnabled) {
@@ -154,7 +156,7 @@ function updateVibeBackgroundColor() {
     return h;
   }
 
-  function getCssVarNormalizedRgb<T extends string | number>(varName: T): { r: number; g: number; b: number } | null {
+  function getCssVarNormalizedRgb(varName: string): { r: number; g: number; b: number } | null {
     const el = document.createElement("div");
     el.style.display = "none";
     el.style.color = `var(${varName})`;
@@ -168,14 +170,14 @@ function updateVibeBackgroundColor() {
     if (computed.startsWith("color(srgb")) {
       match = computed.match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)\)/);
       if (!match) return null;
-      return { r: parseFloat(match[1]), g: parseFloat(match[2]), b: parseFloat(match[3]) };
+      return { r: parseFloat(match[1]!), g: parseFloat(match[2]!), b: parseFloat(match[3]!) };
     } else if (computed.startsWith("rgb")) {
       match = computed.match(/rgb\((\d+), (\d+), (\d+)\)/);
       if (!match) return null;
       return {
-        r: parseInt(match[1], 10) / 255,
-        g: parseInt(match[2], 10) / 255,
-        b: parseInt(match[3], 10) / 255,
+        r: parseInt(match[1]!, 10) / 255,
+        g: parseInt(match[2]!, 10) / 255,
+        b: parseInt(match[3]!, 10) / 255,
       };
     }
 
@@ -211,13 +213,15 @@ updateTheme();
 
 // Перехват запросов к backgroundWorker
 (function () {
-  window.__workers = [];
+  const modWindow = window as any;
+  modWindow.__workers = [];
   const OrigWorker = window.Worker as any;
-  window.Worker = function (...args: any[]) {
+  modWindow.Worker = function (...args: any[]) {
+    const modWindow = window as any;
     const worker = new OrigWorker(...args);
     const origPostMessage = worker.postMessage;
-    window.__workers.push(worker);
-    worker.postMessage = function (message, transfer) {
+    modWindow.__workers.push(worker);
+    worker.postMessage = function (message: any, transfer: any) {
       if (message?.payload?.backgroundColor || message?.payload?.collectionHue) {
         if (!message?.payload?.isYandexMusicMod)
           setTimeout(() => {
@@ -256,7 +260,8 @@ updateTheme();
 })();
 
 function sendMessageToWorkers(type: string, message: any) {
-  for (const worker of window.__workers.filter((worker) => !worker.objectURL))
+  const modWindow = window as any;
+  for (const worker of modWindow.__workers.filter((worker: any) => !worker.objectURL))
     worker.postMessage({
       source: "vibe",
       type: type,

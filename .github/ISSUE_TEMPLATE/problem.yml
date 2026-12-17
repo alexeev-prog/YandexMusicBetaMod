@@ -2,6 +2,17 @@ name: У меня проблема
 description: Нажмите чтобы сообщить о проблеме
 labels: problem
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Это форк [alexeev-prog/YandexMusicBetaMod](https://github.com/alexeev-prog/YandexMusicBetaMod).
+        Перед созданием issue проверьте, что используете последний релиз: [Releases](https://github.com/alexeev-prog/YandexMusicBetaMod/releases/latest).
+  - type: input
+    attributes:
+      label: Версия мода и Яндекс Музыки
+      placeholder: "например: мод 2.3.0, Яндекс Музыка 5.112.0, Linux"
+    validations:
+      required: true
   - type: checkboxes
     attributes:
       label: Если приложение не работает, то убедитесь, что выключили VPN и находитесь в одной из разрешенных локаций
@@ -13,3 +24,9 @@ body:
       label: Описание проблемы
     validations:
       required: true
+  - type: textarea
+    attributes:
+      label: Логи
+      description: Логи main-процесса / консоли (если есть)
+    validations:
+      required: false

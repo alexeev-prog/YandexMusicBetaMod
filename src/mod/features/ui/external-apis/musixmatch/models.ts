@@ -168,3 +168,7 @@ export interface AllMetaResponse {
     };
   };
 }
+
+export type Lyrics = any;
+export type Subtitle = any;
+export type Track = any;

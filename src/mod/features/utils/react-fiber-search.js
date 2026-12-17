@@ -1,47 +1,33 @@
 // https://gist.github.com/0xdevalias/8c621c5d09d780b1d321bfdb86d67cdd#react-internals
 // Поиск свойств в дереве react dom. Нужно для стабильного получения состояния плеера и прочих компонентов.
 
-/**
- * Find the React Fiber node associated with a DOM element.
- * @param {HTMLElement} element - The DOM element to inspect.
- * @returns {Object|null} The Fiber node or null if not found.
- */
 function findFiberNode(element) {
-  const fiberKey = Object.keys(element).find((key) => key.startsWith("__reactFiber$"));
-  return fiberKey ? element[fiberKey] : null;
+  if (!element) return null;
+  const key = Object.keys(element).find(
+    (name) => name.startsWith("__reactFiber$") || name.startsWith("__reactInternalInstance$"),
+  );
+  return key ? element[key] : null;
 }
 
-/**
- * Traverse up the React Fiber tree to find the root Fiber node.
- * @param {Object} fiber - The starting Fiber node.
- * @returns {Object|null} The root Fiber node or null if not found.
- */
 function getRootFiber(fiber) {
   let current = fiber;
-  while (current?.return) {
+  let guard = 0;
+  while (current?.return && guard < 10_000) {
     current = current.return;
+    guard++;
   }
   return current || null;
 }
 
-/**
- * Traverse and inspect the React Fiber tree.
- * @param {Object} fiber - The starting Fiber node.
- * @param {Function} isFoundCallback - A function to call for each Fiber node.
- * @param {number} depth - Used internally for recursive depth tracking.
- * @returns {any} The result if found, null otherwise.
- */
 function traverseFiber(fiber, isFoundCallback, depth = 0) {
-  if (!fiber) return null;
+  if (!fiber || depth > 2_000) return null;
 
   const result = isFoundCallback(fiber, depth);
   if (result !== null && result !== undefined) return result;
 
-  // Check child fibers
   const childResult = traverseFiber(fiber.child, isFoundCallback, depth + 1);
   if (childResult !== null && childResult !== undefined) return childResult;
 
-  // Check sibling fibers
   const siblingResult = traverseFiber(fiber.sibling, isFoundCallback, depth);
   if (siblingResult !== null && siblingResult !== undefined) return siblingResult;
 
@@ -49,23 +35,70 @@ function traverseFiber(fiber, isFoundCallback, depth = 0) {
 }
 
 export function searchProperty(element, property) {
-  if (!element) throw "Element is not defined.";
+  if (!element) return null;
 
-  const fiberNode = findFiberNode(element);
+  try {
+    const fiberNode = findFiberNode(element);
+    if (!fiberNode) return null;
 
-  if (fiberNode) {
     const rootFiber = getRootFiber(fiberNode);
+    if (!rootFiber) return null;
 
-    // рекурсивный поиск до тех пор, пока функция поиска не найдет свойство
-    const result = traverseFiber(rootFiber, (fiber, depth) => {
-      if (fiber.memoizedProps && fiber.memoizedProps.hasOwnProperty(property)) {
-        return fiber.memoizedProps;
+    return traverseFiber(rootFiber, (fiber) => {
+      const props = fiber.memoizedProps;
+      if (props && typeof props === "object" && Object.prototype.hasOwnProperty.call(props, property)) {
+        return props;
       }
       return null;
     });
-
-    return result;
-  } else {
-    throw "Fiber node not found for the given element.";
+  } catch (error) {
+    console.warn("[react-fiber-search] searchProperty failed:", property, error);
+    return null;
   }
+}
+
+export function searchFirstProperty(element, properties) {
+  for (const property of properties) {
+    const result = searchProperty(element, property);
+    if (result) return result;
+  }
+  return null;
+}
+
+function findInFiberSubtree(fiber, property) {
+  if (!fiber) return null;
+  const props = fiber.memoizedProps;
+  if (props && typeof props === "object" && Object.prototype.hasOwnProperty.call(props, property)) {
+    return props;
+  }
+
+  let child = fiber.child;
+  while (child) {
+    const found = findInFiberSubtree(child, property);
+    if (found) return found;
+    child = child.sibling;
+  }
+
+  return null;
+}
+
+export function searchPropertyInSubtree(element, property) {
+  if (!element) return null;
+
+  try {
+    const fiberNode = findFiberNode(element);
+    if (!fiberNode) return null;
+    return findInFiberSubtree(fiberNode, property);
+  } catch (error) {
+    console.warn("[react-fiber-search] searchPropertyInSubtree failed:", property, error);
+    return null;
+  }
+}
+
+export function searchFirstPropertyInSubtree(element, properties) {
+  for (const property of properties) {
+    const result = searchPropertyInSubtree(element, property);
+    if (result) return result;
+  }
+  return null;
 }

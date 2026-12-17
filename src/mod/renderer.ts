@@ -1,7 +1,15 @@
 import { initFetchInterceptor } from "~/mod/features/utils";
+import { initLyrics } from "./features/lyrics";
+import { initBackgrounds } from "./features/backgrounds";
 
 // Инициализация мода utils для перехвата запросов к yandex api
 initFetchInterceptor();
+
+// Инициализация текстов песен (LRCLIB + свои тексты)
+initLyrics();
+
+// Инициализация пользовательских фонов интерфейса
+initBackgrounds();
 
 // Инициализация мода на разблокировку плюса
 import "./features/plus-unlocker";

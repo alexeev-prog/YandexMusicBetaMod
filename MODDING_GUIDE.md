@@ -1,29 +1,25 @@
+# Гайд по разработке и сборке YandexMusicBetaMod (fork alexeev-prog)
+
 ## Что представляет собой проект
 
-`YandexMusicBetaMod` - это автоматический патчер, который берет актуальную стабильную сборку Яндекс Музыки, вносит изменения и собирает модифицированное приложение.
+`YandexMusicBetaMod` — автоматический патчер, который берёт установщик Яндекс Музыки, вносит изменения и собирает модифицированное приложение. Форк поддерживает новые версии клиента (включая 5.112.0+) и сборку под Linux.
 
 ## Как работает патчер
 
-Основные этапы работы патчера:
+Основные этапы работы патчера (`src/patcher/patcher.ts`):
 
-1. Загрузка последней стабильной версии Яндекс Музыки через их механизм обновлений.
-2. Распаковка установщика и `app.asar`.
-3. Патчинг `index.js` (main-process) и `preload.js`.
+1. Получение манифеста обновлений для текущей платформы (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) или использование локального установщика через `YANDEX_MUSIC_INSTALLER`.
+2. Распаковка установщика (`.deb`, `.exe`, `.zip` и др.) и извлечение `app.asar`.
+3. Патчинг `index.js` (main-process), `preload.js` и `package.json`.
 4. Сборка модов (`renderer`, `preload`, `main`).
 5. Подключение `renderer.js` и `renderer.css` ко всем HTML-страницам приложения.
-6. Сборка установщика через `electron-builder`.
+6. Установка зависимостей мода и сборка релиза: `electron-builder` собирает AppImage, а `.deb` формируется собственным стабильным сборщиком на `ar`/`tar` (без зависимости от fpm и `libcrypt.so.1`).
 
 ---
 
-## Как добавлять свои моды в YandexMusicBetaMod
+## Быстрый старт
 
-#### 1) Установите IDE
-
-- VS Code или любую другую среду разработки.
-
-#### 2) Установите Bun
-
-Проверка:
+### 1. Установите Bun
 
 ```bash
 bun --version
@@ -31,61 +27,65 @@ bun --version
 
 Если Bun не установлен, скачайте его с https://bun.sh.
 
-#### 3) Клонируйте репозиторий
+### 2. Клонируйте репозиторий
 
 ```bash
-git clone https://github.com/Stephanzion/YandexMusicBetaMod.git
+git clone https://github.com/alexeev-prog/YandexMusicBetaMod.git
 cd YandexMusicBetaMod
 ```
 
-#### 4) Установите зависимости
+### 3. Установите зависимости
 
 ```bash
 bun install
 ```
 
-#### 5) Запустите патчер
+### 4. Запустите патчер
 
 ```bash
 bun start
 ```
 
----
+Полезные переменные окружения:
 
-## Что делает `bun start`
+```bash
+# Собрать конкретную версию с сервера обновлений (если она там доступна)
+YANDEX_MUSIC_VERSION=5.112.0 bun start
 
-Точки входа:
+# Использовать заранее скачанный установщик (.deb/.exe/.zip)
+YANDEX_MUSIC_INSTALLER=/path/to/Yandex_Music_amd64_5.112.0.deb bun start
 
-- `src/patcher/index.ts`
-- `src/patcher/patcher.ts`
-- `src/patcher/api.ts`
+# Явно выбрать платформу манифеста
+YANDEX_MUSIC_PLATFORM=linux bun start
 
-Последовательность операций:
+# Открыть DevTools при запуске
+AUTO_OPEN_DEVTOOLS=true bun start
+```
 
-1. Загрузка установщика оригинальной Яндекс Музыки в `.versions/<версия>/temp/build.bin`.
-2. Распаковка через `7zip-min`.
-3. Извлечение `resources/app.asar` и иконок.
-4. Распаковка `app.asar` в `.versions/<версия>/src`.
-5. Копирование исходников из src в `.versions/<версия>/mod`.
-6. Изменение `package.json`, `index.js`, `preload.js`.
-7. Сборка UI модов на react (`bun ui:build`) из `src/mod/renderer.ts` в `src/mod/dist/renderer.js` и `renderer.css`.
-8. Сборка `preload.ts` через `Bun.build` и встраивание в preload Яндекс Музыки.
-9. Встраивание `src/mod/main.js` в `index.js`.
-10. Инжект `renderer.js` и `renderer.css` (скомпилированный мод на react) в HTML (в `<head>`).
-11. `bun install` (для установки зависимостей мода) внутри модифицированной сборки и запуск `bunx electron-builder`.
+Готовые артефакты сборки копируются в каталог `release/`.
 
 ---
 
 ## Структура проекта
 
-- `src/patcher/*` - логика патчера и сборки. Здесь скачивается и модифицируется оригинальное приложение.
-- `src/mod/renderer.ts` - входная точка renderer-части мода (интерфейс).
-- `src/mod/preload.ts` - API-мост между renderer и main (`contextBridge`).
-- `src/mod/main.js` - main-process логика (IPC, файловая система, ffmpeg, системные операции).
-- `src/mod/features/*` - сами моды.
-- `src/mod/features/ui/*` - React UI бокового меню мода.
-- `scripts/debug-copy-ui.js` - быстрый цикл обновления UI без полного `bun start`.
-- `.versions/<версия>/...` - промежуточные и итоговые файлы сборки.
+- `src/patcher/*` — логика патчера и сборки.
+- `src/mod/renderer.ts` — входная точка renderer-части мода.
+- `src/mod/preload.ts` — API-мост между renderer и main (`contextBridge`).
+- `src/mod/main.js` — main-process логика (IPC, настройки, скачивание, ffmpeg).
+- `src/mod/features/*` — модули модов:
+  - `plus-unlocker` — обход Плюса, рекламы и недоступных треков;
+  - `lyrics` — тексты песен через LRCLIB и свои тексты;
+  - `backgrounds` — пресеты и пользовательские фоны интерфейса;
+  - `auto-best-quality` — качество воспроизведения и пресеты эквалайзера;
+  - `custom-themes`, `font-changer`, `scale-changer` — кастомизация оформления;
+  - `discord-RPC` — Discord Rich Presence;
+  - `auto-best-quality`, `auto-liker`, `devtools`, `experiments-toggle`, `settings`.
+- `src/mod/features/ui/*` — React-интерфейс бокового меню.
+- `scripts/debug-copy-ui.js` — быстрый цикл обновления UI без полной пересборки.
+- `tests/unit/*.test.ts` — unit-тесты на Bun (`bun test tests/unit`).
+- `tests/download.test.cjs` — интеграционные тесты скачивания на Node (`node --test tests/download.test.cjs`).
+- `.versions/<версия>/...` — промежуточные и итоговые файлы сборки.
+- `release/` — итоговые релизные файлы (`YandexMusicMod-<версия>-<версия мода>-linux-x86_64.AppImage` и `.deb`).
 
 ---
 
@@ -93,207 +93,113 @@ bun start
 
 ### Main-process (`index.js` + инжект `src/mod/main.js`)
 
-Отвечает за:
-
 - `ipcMain.handle` и `ipcMain.on`
-- доступ к файловой системе и системным API
-- операции загрузки/обработки треков
+- настройки в `mod_settings.json` (`userData` приложения)
+- скачивание треков: AES-CTR расшифровка, `ffmpeg-static`, метаданные и обложки
+- запуск Discord RPC
 
 ### Preload (`preload.js` + инжект `src/mod/preload.ts`)
 
-Отвечает за:
-
-- безопасную прокидку IPC-методов в renderer
-- подписки на изменения настроек
+- безопасная прокидка IPC-методов в renderer через `window.yandexMusicMod`
+- `platform`, настройки, выбор папки, скачивание, `axios`, сброс настроек
 
 ### Renderer (`src/mod/renderer.ts`)
 
-Отвечает за:
-
-- запуск модов в браузерном контексте
 - перехват API через `initFetchInterceptor()`
+- инициализация текстов (`initLyrics`) и фонов (`initBackgrounds`)
 - запуск React-интерфейса мода
 
 ### UI (`src/mod/features/ui`)
 
-Отвечает за:
-
-- боковое меню
-- переключатели и настройки модов
-- запись состояния в `mod_settings.json` через `window.yandexMusicMod.*`
+- боковое меню с поиском и настройками
+- карточки разделов: загрузка, тексты, оформление, интеграции, система
+- состояние сохраняется в `mod_settings.json` через `window.yandexMusicMod.*`
 
 ---
 
-## Добавление собственного мода: практический сценарий
+## Добавление собственного мода
 
 ### Шаг 1. Создайте модуль фичи
 
-Создайте папку: `src/mod/features/compact-player`
-
-Файл `src/mod/features/compact-player/compact-player.ts`:
+Создайте папку `src/mod/features/compact-player` и файл `compact-player.ts`:
 
 ```ts
 const STYLE_ID = "yandex-music-mod-compact-player-style";
 
 async function syncCompactPlayerStyle() {
   const enabled = (await window.yandexMusicMod.getStorageValue("compact-player/enabled")) === true;
-
   document.getElementById(STYLE_ID)?.remove();
   if (!enabled) return;
 
   const style = document.createElement("style");
   style.id = STYLE_ID;
-  style.textContent = `
-    div[class*="PlayerBar_root_"] {
-      min-height: 56px !important;
-    }
-  `;
+  style.textContent = `div[class*="PlayerBar_root_"] { min-height: 56px !important; }`;
   document.head.appendChild(style);
 }
 
 window.yandexMusicMod.onStorageChanged((key: string) => {
-  if (key === "compact-player/enabled") syncCompactPlayerStyle();
+  if (key === "compact-player/enabled") void syncCompactPlayerStyle();
 });
 
-syncCompactPlayerStyle();
+void syncCompactPlayerStyle();
 ```
 
-Файл `src/mod/features/compact-player/index.ts`:
+Файл `index.ts`:
 
 ```ts
 import "./compact-player";
 ```
 
-### Шаг 2. Подключите мод в renderer entrypoint
+### Шаг 2. Подключите мод в renderer
 
-В `src/mod/renderer.ts` добавьте импорт:
+Добавьте импорт в `src/mod/renderer.ts`:
 
 ```ts
 import "./features/compact-player";
 ```
 
-Важно: `initFetchInterceptor()` должен запускаться раньше фич, которые модифицируют API-ответы.
+`initFetchInterceptor()` должен запускаться раньше фич, которые модифицируют API-ответы.
 
-### Шаг 3. Добавьте карточку в UI меню
+### Шаг 3. Добавьте карточку в UI
 
-Создайте `src/mod/features/ui/components/compact-player.tsx`:
+Используйте `ExpandableCard`, `Switch`, `Label` и `window.yandexMusicMod.getStorageValue/setStorageValue`. Готовый пример — `src/mod/features/ui/components/backgrounds.tsx`.
 
-```tsx
-import { useEffect, useState } from "react";
-import { PanelsTopLeft } from "lucide-react";
-
-import { ExpandableCard } from "@ui/components/ui/expandable-card";
-import { Label } from "@ui/components/ui/label";
-import { Switch } from "@ui/components/ui/switch";
-
-export function CompactPlayer() {
-  const [enabled, setEnabled] = useState(false);
-
-  useEffect(() => {
-    (async () => {
-      setEnabled((await window.yandexMusicMod.getStorageValue("compact-player/enabled")) === true);
-    })();
-  }, []);
-
-  return (
-    <ExpandableCard title="Компактный плеер" icon={<PanelsTopLeft className="h-4 w-4" />}>
-      <div className="flex items-center gap-3 px-3 pt-2">
-        <Switch
-          id="compact-player-toggle"
-          checked={enabled}
-          onCheckedChange={(value) => {
-            setEnabled(value);
-            window.yandexMusicMod.setStorageValue("compact-player/enabled", value);
-          }}
-        />
-        <Label htmlFor="compact-player-toggle" className="cursor-pointer">
-          Уменьшить нижний плеер
-        </Label>
-      </div>
-    </ExpandableCard>
-  );
-}
-```
-
-### Шаг 4. Подключите компонент в `App.tsx`
-
-```tsx
-import { CompactPlayer } from "@ui/components/compact-player";
-
-// ...
-<CompactPlayer />;
-```
-
-### Шаг 5. Соберите и проверьте
-
-Полная сборка:
+### Шаг 4. Соберите и проверьте
 
 ```bash
+bun run typecheck
+bun run ui:build
 bun start
 ```
 
-Быстрая перекомпиляция UI без пересборки патчера:
+Быстрая перекомпиляция UI без полной сборки:
 
 ```bash
-bun ui:dev
+bun run ui:dev
 ```
 
-После `bun ui:dev` откройте DevTools в Яндекс Музыке (ctrl+shift+i) и обновите renderer (`F5`).
+Скрипт автоматически выбирает последнюю версию из `.versions/` (или берёт `YANDEX_MUSIC_VERSION`). После обновления файлов перезапустите окно приложения.
 
 ---
 
-## Как быстро перекомпилировать интерфейс без полного патчинга
+## Новые API мода
 
-1. Выполните `bun run ui:build`
-2. Скрипт сам скомпилирует и скопирует renderer из `src/mod/dist/*` в `.versions/<версия>/mod/app/yandexMusicMod/`
+### Тексты песен
 
-### Важно
+- Настройки: `lyrics/enabled`, `lyrics/preferSynced`, `lyrics/unlockNonMusic`.
+- Перехват: `GET /tracks/{id}/lyrics` → синтетический `downloadUrl` `/mod-lyrics/{id}?format=TEXT|LRC`.
+- Источники: свои тексты (IndexedDB `yandex-music-mod-lyrics`) → кэш → LRCLIB.
 
-В `scripts/debug-copy-ui.js` версия прописана вручную:
+### Фоны интерфейса
 
-```js
-const modPath = ".versions/5.86.0/mod/app/yandexMusicMod/";
-```
+- Настройки: `backgrounds/enabled`, `backgrounds/preset`, `backgrounds/blur`, `backgrounds/dim`, `backgrounds/fit`.
+- Пресеты: `aurora`, `ocean`, `sunset`, `graphite`, `violet`, `emerald`; своё изображение хранится в IndexedDB `yandex-music-mod-backgrounds`.
 
-Перед `bun ui:dev` убедитесь, что `modPath` указывает на ту версию, с которой идет текущая отладка.
+### Скачивание
 
----
-
-## Когда нужны `main.js` и `preload.ts` (а не только renderer)
-
-Используйте main/preload, если мод должен:
-
-- работать с файлами
-- открывать системные директории
-- использовать нативные библиотеки
-- выполнять операции, недоступные в браузерном контексте
-
-### Пример: получить платформу ОС
-
-`src/mod/main.js`:
-
-```js
-electron.ipcMain.handle("yandexMusicMod.system.getPlatform", () => process.platform);
-```
-
-`src/mod/preload.ts` (добавить в `exposeInMainWorld`):
-
-```ts
-getPlatform: () => electron.ipcRenderer.invoke("yandexMusicMod.system.getPlatform"),
-```
-
-`src/types/global.d.ts`:
-
-```ts
-getPlatform: () => Promise<string>;
-```
-
-Использование в renderer:
-
-```ts
-const platform = await window.yandexMusicMod.getPlatform();
-console.log("[my-mod] platform:", platform);
-```
+- Настройки: `download/quality` (`lossless` / `nq` / `lq`), `download/embedCover`, `download/embedMetadata`.
+- Поддерживаемые форматы: FLAC (`lossless`) и MP3 (320 / 128 kbps).
+- Main-process сам выбирает расширение и кодек по `downloadInfo.codec`, расшифровывает `encraw` (AES-CTR) и собирает файл через `ffmpeg-static`.
 
 ---
 
@@ -301,39 +207,44 @@ console.log("[my-mod] platform:", platform);
 
 Настройки сохраняются в `mod_settings.json` в директории `electron.app.getPath("userData")`.
 
-Рекомендуемый формат ключей:
+Формат ключей:
 
-- `compact-player/enabled`
-- `compact-player/size`
-- `my-mod/someFlag`
+- `downloadFolderPath`
+- `download/quality`
+- `lyrics/enabled`
+- `backgrounds/enabled`
+- `custom-themes/accent`
 
-Использование префикса (`namespace`) защищает от конфликтов между модами.
+Используйте префикс (`namespace`), чтобы избежать конфликтов между модами.
 
 ---
 
-## Типовые проблемы и решения
+## Типовые проблемы
 
 ### Изменения в `main.js` не видны после `bun ui:dev`
 
-Это нормальное поведение. `bun ui:dev` обновляет только renderer-часть.
+Это нормально: `bun ui:dev` обновляет только renderer. Пересоберите приложение через `bun start` или отредактируйте `.versions/<версия>/mod/index.js` и перезапустите Electron.
 
-Для изменений в `main.js` и `preload.ts` можно сначала изменить распакованные файлы приложения (например в `.versions\5.86.0\mod\preload.js`) и перезапустить electron приложение без сборки командой `bunx electron .versions\5.86.0\mod\index.js`. После тестирования, можно добавить новый код в файлы патчера - `src\mod\preload.ts`, чтобы патчер сам скопировал этот код в код Яндекс Музыки.
+### Не скачиваются треки
+
+1. Проверьте, что `ffmpeg-static` установлен (`node_modules/ffmpeg-static/ffmpeg`).
+2. Убедитесь, что `electron-builder` распаковал `ffmpeg-static` (`asarUnpack` в патчере).
+3. Проверьте логи main-процесса: ошибки начинаются с `[Download]`.
 
 ### Новая зависимость не работает в `main.js`
 
-`main.js` встраивается как обычный JS-текст.
+`main.js` встраивается как обычный JS-текст:
 
-Рекомендации:
-
-- использовать `require(...)`, а не `import`
-- убедиться, что зависимость добавлена в корневой `package.json`
+- используйте `require(...)`, а не `import`;
+- добавьте зависимость в `dependencies` корневого `package.json`;
+- патчер переносит runtime-зависимости в `package.json` модифицированного приложения.
 
 ---
 
-## Полезные приемы для разработки
+## Полезные приёмы
 
 - DevTools: `Ctrl+Shift+I`
-- автооткрытие DevTools при запуске: поменять в файле `.env` значение `AUTO_OPEN_DEVTOOLS=true`
-- запуск без сборки инсталлера:
-  - закомментировать `bunx electron-builder` в `src/patcher/patcher.ts`
-  - раскомментировать `bunx electron .`
+- запуск без сборки инсталлятора: закомментируйте вызов `electron-builder` в `src/patcher/patcher.ts` и запустите `bunx electron .versions/<версия>/mod`.
+- Проверка типов: `bun run typecheck`.
+- Сборка Linux-релиза: `bun run build:linux` (артефакты появятся в `release/`).
+- Тесты: `bun test` (unit + интеграционные), `bun run test:network` (сетевой preview-тест, требует доступа к API Яндекса).

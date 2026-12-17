@@ -5,39 +5,56 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "./index.css";
 import App from "./App.tsx";
 
-Sentry.init({
-  dsn: import.meta.env.VITE_PUBLIC_SENTRY_DSN!,
-  // Setting this option to true will send default PII data to Sentry.
-  // For example, automatic IP address collection on events
-  sendDefaultPii: true,
+const SIDEBAR_ID = "yandex-music-mod-sidebar";
+const SENTRY_DSN = import.meta.env.VITE_PUBLIC_SENTRY_DSN;
 
-  integrations: [Sentry.consoleLoggingIntegration({ levels: ["log", "warn", "error"] })],
-  enableLogs: true,
-  tracesSampleRate: 1.0,
-  sampleRate: 1.0,
-  tracePropagationTargets: [/^\//, /^https:\/\/api.music.yandex.net\//],
+if (SENTRY_DSN) {
+  Sentry.init({
+    dsn: SENTRY_DSN,
+    sendDefaultPii: true,
+    integrations: [Sentry.consoleLoggingIntegration({ levels: ["log", "warn", "error"] })],
+    enableLogs: true,
+    tracesSampleRate: 1.0,
+    sampleRate: 1.0,
+    tracePropagationTargets: [/^\//, /^https:\/\/api\.music\.yandex\.net\//],
+    beforeSend: (event) => {
+      // @ts-ignore
+      if (!window.__yandexMusicModAnalyticsEnabled) return null;
+      return event;
+    },
+  });
+} else {
+  // @ts-ignore
+  window.__yandexMusicModAnalyticsEnabled = false;
+}
 
-  beforeSend: (event, hint) => {
-    // @ts-ignore
-    if (!window.__yandexMusicModAnalyticsEnabled) return null;
-    return event;
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: false,
+      refetchOnWindowFocus: false,
+    },
   },
 });
 
-Sentry.metrics.count("app_loaded", 1);
+function mountInterface() {
+  if (document.getElementById(SIDEBAR_ID)) return;
 
-const queryClient = new QueryClient();
-
-document.addEventListener("DOMContentLoaded", () => {
   const sidebar = document.createElement("div");
-  sidebar.id = "yandex-music-mod-sidebar";
+  sidebar.id = SIDEBAR_ID;
   document.body.appendChild(sidebar);
 
-  createRoot(sidebar, {}).render(
+  createRoot(sidebar).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
         <App />
       </QueryClientProvider>
     </StrictMode>,
   );
-});
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", mountInterface, { once: true });
+} else {
+  mountInterface();
+}

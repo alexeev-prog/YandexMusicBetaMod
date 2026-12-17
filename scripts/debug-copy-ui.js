@@ -4,55 +4,52 @@ import fs from "fs";
 
 await $`bun run ui:build`;
 
-const modPath = ".versions/5.86.0/mod/app/yandexMusicMod/";
-const sourcesPath = "src/mod/dist/";
+const versionsDir = ".versions";
+let targetVersion = process.env.YANDEX_MUSIC_VERSION;
 
-// Ensure the modPath directory exists
+if (!targetVersion && fs.existsSync(versionsDir)) {
+  const versions = fs
+    .readdirSync(versionsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(versionsDir, entry.name, "mod")))
+    .map((entry) => ({
+      name: entry.name,
+      mtime: fs.statSync(path.join(versionsDir, entry.name, "mod")).mtimeMs,
+    }))
+    .sort((a, b) => b.mtime - a.mtime);
+  targetVersion = versions[0]?.name;
+}
+
+if (!targetVersion) {
+  console.error("Не найдена собранная версия в .versions. Сначала выполните bun start.");
+  process.exit(1);
+}
+
+const modPath = path.join(versionsDir, targetVersion, "mod/app/yandexMusicMod/");
+const sourcesPath = "src/mod/dist/";
 fs.mkdirSync(modPath, { recursive: true });
 
-// Recursive function to copy all files and directories
 function copyRecursively(src, dest) {
   const stats = fs.statSync(src);
-
   if (stats.isDirectory()) {
-    // Create directory if it doesn't exist
-    if (!fs.existsSync(dest)) {
-      fs.mkdirSync(dest, { recursive: true });
-    }
-
-    // Get all items in the directory
-    const items = fs.readdirSync(src);
-
-    for (const item of items) {
-      const srcPath = path.join(src, item);
-      const destPath = path.join(dest, item);
-      copyRecursively(srcPath, destPath);
+    fs.mkdirSync(dest, { recursive: true });
+    for (const item of fs.readdirSync(src)) {
+      copyRecursively(path.join(src, item), path.join(dest, item));
     }
   } else if (stats.isFile()) {
-    // Copy file
     fs.copyFileSync(src, dest);
     console.log(`Copied: ${path.relative(sourcesPath, src)}`);
   }
 }
 
-// Copy all files and directories from sources to modPath
-console.log(`Copying all files and directories from ${sourcesPath} to ${modPath}`);
+console.log(`Copying ${sourcesPath} -> ${modPath} (версия ${targetVersion})`);
 copyRecursively(sourcesPath, modPath);
 
-// Wrap renderer.js with async function
 const rendererPath = path.join(modPath, "renderer.js");
 if (fs.existsSync(rendererPath)) {
-  console.log("Wrapping renderer.js with async function...");
-
   const originalContent = fs.readFileSync(rendererPath, "utf8");
-  const wrappedContent = `(async function() {
-${originalContent}
-})();`;
-
-  fs.writeFileSync(rendererPath, wrappedContent, "utf8");
-  console.log("Successfully wrapped renderer.js with async function");
+  fs.writeFileSync(rendererPath, `(function () {\n${originalContent}\n})();\n`, "utf8");
+  console.log("Wrapped renderer.js");
 } else {
   console.error("renderer.js not found in modPath after copying");
+  process.exit(1);
 }
-
-console.log("Copy and wrap operation completed!");

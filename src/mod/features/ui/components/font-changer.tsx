@@ -60,7 +60,9 @@ export function FontChanger() {
               </SelectTrigger>
               <SelectContent>
                 {availableFonts.map((font) => (
-                  <SelectItem value={font}>{font}</SelectItem>
+                  <SelectItem key={font} value={font}>
+                  <span style={{ fontFamily: `"${font}", sans-serif` }}>{font}</span>
+                </SelectItem>
                 ))}
               </SelectContent>
             </Select>

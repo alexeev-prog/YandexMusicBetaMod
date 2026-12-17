@@ -1,6 +1,8 @@
 import * as Sentry from "@sentry/react";
 
 let exeptionsCaptureEnabled = true;
+// @ts-ignore
+window.__yandexMusicModAnalyticsEnabled = true;
 
 function updateExeptionsCaptureEnabled() {
   // @ts-ignore
@@ -10,8 +12,10 @@ function updateExeptionsCaptureEnabled() {
 }
 
 window.yandexMusicMod.onStorageChanged((key: string, value: any) => {
-  if (key === "settings/exeptionsCaptureEnabled") exeptionsCaptureEnabled = value === false ? false : true;
-  updateExeptionsCaptureEnabled();
+  if (key === "settings/exeptionsCaptureEnabled") {
+    exeptionsCaptureEnabled = value === false ? false : true;
+    updateExeptionsCaptureEnabled();
+  }
 });
 
 (async () => {

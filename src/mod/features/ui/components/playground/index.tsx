@@ -10,11 +10,13 @@ import { CodeEditor } from "@ui/components/ui/code-editor";
 import GeniusApiTester from "./genius-api-tester";
 import MusixmatchApiTester from "./musixmatch-api-tester";
 import PlayerStateTester from "./player-state-tester";
+import { DownloadApiTester } from "./download-api-tester";
 
 export function Playground() {
   return (
     <>
       <PlayerStateTester />
+      <DownloadApiTester />
       <GeniusApiTester />
       <MusixmatchApiTester />
     </>

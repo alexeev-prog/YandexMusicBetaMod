@@ -1,13 +1,34 @@
 declare global {
   interface Window {
     yandexMusicMod: {
-      getStorageValue: (key: string) => any;
+      platform: string;
+      getStorageValue: (key: string) => Promise<any> | any;
       setStorageValue: (key: string, value: any) => void;
-      onStorageChanged: (cb: Function) => void;
-      downloadTrack: (downloadInfo: any, trackMeta: any, customDownloadPath?: string) => any;
+      onStorageChanged: (cb: (key: string, value: any) => void) => () => void;
+      downloadTrack: (
+        downloadInfo: any,
+        trackMeta: any,
+        customDownloadPath?: string,
+      ) => Promise<{
+        ok: boolean;
+        error?: string;
+        filePath?: string;
+        fileName?: string;
+        format?: string;
+        codec?: string;
+        bytes?: number;
+        quality?: string;
+      }>;
+      openDownloadDirectory: () => Promise<{ success: boolean; error?: string }>;
       selectDownloadFolder: () => Promise<{ success: boolean; path: string | null }>;
       openFolder: (folderPath: string) => Promise<{ success: boolean; error?: string }>;
-      axios: (config: string) => Promise<{
+      openSettingsFolder: () => Promise<{ success: boolean; error?: string }>;
+      openDevTools: () => Promise<{ success: boolean; error?: string }>;
+      resetSettings: () => Promise<{ success: boolean }>;
+      onDownloadProgress: (
+        cb: (data: { trackId: string; loaded: number; total: number }) => void,
+      ) => () => void;
+      axios: (config: any) => Promise<{
         success: boolean;
         data?: any;
         error?: string;
@@ -18,6 +39,15 @@ declare global {
     };
     VERSION: string;
     __getPlayerState: () => any;
+    musicDesktop?: {
+      runtime?: {
+        version?: string;
+        platform?: string;
+        branch?: string;
+        deviceHostname?: string;
+        deviceInfo?: Record<string, unknown>;
+      };
+    };
   }
 }
 

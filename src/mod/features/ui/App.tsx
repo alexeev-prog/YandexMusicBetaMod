@@ -1,15 +1,13 @@
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { useQuery } from "@tanstack/react-query";
 
-import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@ui/components/ui/sheet";
+import { Sheet, SheetContent, SheetTrigger } from "@ui/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/ui/tooltip";
 import { ScrollArea } from "@ui/components/ui/scroll-area";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Toaster } from "@ui/components/ui/sonner";
 
-import { Playground } from "@ui/components/playground";
-import { IPChecker } from "@ui/components/ip-checker";
 import { FontChanger } from "@ui/components/font-changer";
 import { Devtools } from "@ui/components/devtools";
 import { Downloader } from "@ui/components/downloader";
@@ -18,24 +16,40 @@ import { DiscordRPC } from "@ui/components/discord-rpc";
 import { Settings } from "@ui/components/settings";
 import { AutoLiker } from "@ui/components/auto-liker";
 import { ExperimentsToggle } from "@ui/components/experiments-toggle";
+import { Playground } from "@ui/components/playground";
 import { ScaleChanger } from "@ui/components/scale-changer";
 import { CustomThemes } from "@ui/components/custom-themes";
+import { Backgrounds } from "@ui/components/backgrounds";
+import { Lyrics } from "@ui/components/lyrics";
 import { NewYearSnowfall, NewYearSnowfallAnimation } from "@ui/components/snowfall-animation";
 
 import { Button } from "./components/ui/button";
 
 import logo from "@ui/assets/logo.webp?inline";
 import discordBg from "@ui/assets/discord-bg.png?inline";
-import boostyBg from "@ui/assets/boosty-bg.png?inline";
 
 import { FaDiscord, FaGithub } from "react-icons/fa";
-import { SiBoosty } from "react-icons/si";
 import { RxUpdate } from "react-icons/rx";
 
 const IS_DEV = false;
 const DISCORD_INVITE_URL = "https://discord.gg/4nK7nk2sY8";
-const BOOSTY_URL = "https://boosty.to/yandexmusic";
-const GITHUB_REPO_URL = "https://github.com/Stephanzion/YandexMusicBetaMod/";
+const GITHUB_REPO_URL = "https://github.com/alexeev-prog/YandexMusicBetaMod";
+const RELEASES_URL = `${GITHUB_REPO_URL}/releases/latest`;
+const NEWS_JSON_URL = "https://raw.githubusercontent.com/alexeev-prog/YandexMusicBetaMod/refs/heads/master/.meta/meta.json";
+
+const PROFILE_SELECTORS = [
+  'div[class*="NavbarDesktopUserWidget_userProfileContainer"]',
+  '[data-test-id="NAVBAR_USER_PROFILE"]',
+  'aside[data-test-id="NAVBAR"] div[class*="UserWidget"]',
+];
+
+function SectionLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="text-muted-foreground mt-4 mb-0 px-5 text-[11px] font-semibold tracking-[0.14em] uppercase">
+      {children}
+    </div>
+  );
+}
 
 export default function App() {
   const [mountNode, setMountNode] = useState<HTMLDivElement | null>(null);
@@ -45,124 +59,138 @@ export default function App() {
   const appMetaQuery = useQuery({
     queryKey: ["appMeta"],
     queryFn: async () => {
-      const data = await fetch(
-        "https://raw.githubusercontent.com/Stephanzion/YandexMusicBetaMod/refs/heads/master/.meta/meta.json",
-      );
-      if (data.status !== 200) {
-        throw new Error("Failed to fetch app meta");
-      }
-      return data.json();
+      const response = await fetch(NEWS_JSON_URL);
+      if (response.status !== 200) throw new Error("Failed to fetch app meta");
+      return response.json();
     },
     enabled: true,
-    retry: true,
+    retry: 1,
+    staleTime: 1000 * 60 * 30,
   });
 
   useEffect(() => {
     (async () => {
-      setDevtoolsEnabled((await window.yandexMusicMod.getStorageValue("devtools/enabled")) || false);
+      setDevtoolsEnabled(((await window.yandexMusicMod.getStorageValue("devtools/enabled")) || false) as boolean);
     })();
 
-    window.yandexMusicMod.onStorageChanged((key: string, value: any) => {
-      if (key.includes("devtools/enabled")) setDevtoolsEnabled(value);
+    return window.yandexMusicMod.onStorageChanged((key: string, value: any) => {
+      if (key === "devtools/enabled") setDevtoolsEnabled(Boolean(value));
     });
   }, []);
 
   useEffect(() => {
-    const targetSelector = 'div[class*="NavbarDesktopUserWidget_userProfileContainer"]';
     const containerId = "mod-sheet-container";
+    let frame: number | null = null;
 
-    const checkAndPlaceButton = () => {
-      const targetElement = IS_DEV ? document.body : document.querySelector(targetSelector);
+    const findTarget = () => {
+      for (const selector of PROFILE_SELECTORS) {
+        const element = document.querySelector(selector);
+        if (element) return element;
+      }
+      return null;
+    };
+
+    const placeButton = () => {
+      const target = IS_DEV ? document.body : findTarget();
       let container = document.getElementById(containerId) as HTMLDivElement | null;
 
-      if (targetElement) {
+      if (target) {
         if (!container) {
           container = document.createElement("div");
           container.id = containerId;
-          container.style.display = "flex";
-          container.style.justifyContent = "center";
+        }
+        container.style.position = "";
+        container.style.left = "";
+        container.style.bottom = "";
+        container.style.zIndex = "";
+        container.style.display = "flex";
+        container.style.justifyContent = "center";
 
-          targetElement.parentNode?.insertBefore(container, targetElement);
+        if (container.parentElement !== target.parentNode || container.nextSibling !== target) {
+          target.parentNode?.insertBefore(container, target);
         }
         setMountNode(container);
-      } else {
-        if (container) {
-          container.remove();
-        }
-        setMountNode(null);
+        return;
       }
+
+      if (!container) {
+        container = document.createElement("div");
+        container.id = containerId;
+        container.style.cssText = "position:fixed;left:12px;bottom:96px;z-index:99980;display:flex;justify-content:center;";
+        document.body.appendChild(container);
+      }
+      setMountNode(container);
     };
 
-    checkAndPlaceButton();
+    const schedulePlace = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        placeButton();
+      });
+    };
 
-    const observer = new MutationObserver(checkAndPlaceButton);
-
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-    });
+    placeButton();
+    const observer = new MutationObserver(schedulePlace);
+    observer.observe(document.body, { childList: true, subtree: true });
 
     return () => {
       observer.disconnect();
-      const container = document.getElementById(containerId);
-      if (container) {
-        container.remove();
-      }
+      if (frame !== null) cancelAnimationFrame(frame);
     };
   }, []);
 
   const sheetTrigger = (
-    <>
-      <SheetTrigger className="flex w-full items-center justify-center gap-2.5 rounded-full border-2 border-[var(--ym-outline-color-primary-disabled)] p-[5px] text-[var(--ym-controls-color-primary-text-enabled_variant)] transition-colors duration-100 ease-in-out hover:bg-[var(--ym-surface-color-primary-enabled-list)] px-6">
-        <div
-          className="h-[25px] w-[25px] bg-contain bg-no-repeat"
-          style={{
-            backgroundImage: `url(${logo})`,
-          }}
-        ></div>
-        <span className="trigger-text hidden lg:inline">Меню мода</span>
-        <Toaster position="bottom-right" />
-      </SheetTrigger>
-
+    <SheetTrigger className="flex w-full items-center justify-center gap-2.5 rounded-full border-2 border-[var(--ym-outline-color-primary-disabled)] p-[5px] text-[var(--ym-controls-color-primary-text-enabled_variant)] transition-colors duration-100 ease-in-out hover:bg-[var(--ym-surface-color-primary-enabled-list)] px-6 cursor-pointer">
+      <div
+        className="h-[25px] w-[25px] bg-contain bg-no-repeat shrink-0"
+        style={{ backgroundImage: `url(${logo})` }}
+      ></div>
+      <span className="trigger-text hidden lg:inline">Меню мода</span>
       <NewYearSnowfallAnimation />
-    </>
+    </SheetTrigger>
   );
 
   return (
     <ThemeProvider>
       <Sheet open={isSheetOpen} onOpenChange={setIsSheetOpen}>
         {mountNode && createPortal(sheetTrigger, mountNode)}
-        <SheetContent side="left" className="w-full" onOpenAutoFocus={(e) => e.preventDefault()}>
+        <Toaster position="bottom-right" />
+
+        <SheetContent side="left" className="w-full p-0" onOpenAutoFocus={(e) => e.preventDefault()}>
           <div
             id="header"
-            className="flex items-center justify-between px-4"
+            className="flex shrink-0 items-center justify-between px-4"
             style={{
               height: "var(--ym-spacer-size-xxxl)",
               backgroundColor: "var(--ym-background-color-primary-enabled-basic)",
             }}
-          ></div>
+          />
 
-          <div className="bg-secondary/20 m-3 mb-0 flex justify-between rounded-md border px-4 py-2 shadow-sm">
-            <div className="flex items-center gap-2">
+          <div className="bg-card/70 m-3 mb-0 flex items-center justify-between rounded-lg border border-border/60 px-3 py-2 shadow-sm backdrop-blur-sm">
+            <div className="flex min-w-0 items-center gap-2">
               <div
-                className="h-6 w-6 bg-contain bg-no-repeat"
-                style={{
-                  backgroundImage: `url(${logo})`,
-                }}
+                className="h-6 w-6 shrink-0 bg-contain bg-no-repeat"
+                style={{ backgroundImage: `url(${logo})` }}
               />
-              <span className="text-foreground text-base font-semibold">Yandex Music Mod</span>
-              <span className="text-muted-foreground text-xs font-semibold">v{import.meta.env.VITE_MOD_VERSION}</span>
+              <div className="flex min-w-0 flex-col">
+                <span className="text-foreground truncate text-sm font-semibold leading-tight">Yandex Music Mod</span>
+                <span className="text-muted-foreground text-[11px] leading-tight">
+                  v{import.meta.env.VITE_MOD_VERSION} · by alexeev-prog
+                </span>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5">
               <Tooltip>
-                <TooltipTrigger>
+                <TooltipTrigger asChild>
                   <Button
                     variant="outline"
                     size="icon"
+                    className="h-8 w-8"
                     onClick={() => window.open(DISCORD_INVITE_URL, "_blank", "noreferrer")}
                   >
-                    <FaDiscord className="text-blue-500 h-[1.3rem]! w-[1.3rem]!" fill="currentColor" />
+                    <FaDiscord className="text-blue-500 h-[1.1rem]! w-[1.1rem]!" fill="currentColor" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
@@ -171,68 +199,69 @@ export default function App() {
               </Tooltip>
 
               <Tooltip>
-                <TooltipTrigger>
+                <TooltipTrigger asChild>
                   <Button
                     variant="outline"
                     size="icon"
+                    className="h-8 w-8"
                     onClick={() => window.open(GITHUB_REPO_URL, "_blank", "noreferrer")}
                   >
-                    <FaGithub className="text-foreground h-[1.3rem]! w-[1.3rem]!" fill="currentColor" />
+                    <FaGithub className="text-foreground h-[1.1rem]! w-[1.1rem]!" fill="currentColor" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
-                  <p>Исходный код на Github</p>
+                  <p>Исходный код форка на GitHub</p>
                 </TooltipContent>
               </Tooltip>
             </div>
           </div>
 
           <ScrollArea
-            className="flex h-full flex-col p-1 pt-0 overflow-hidden overflow-x-auto overflow-y-auto rounded-md"
-            viewportClassName="gap-2"
+            className="flex h-full flex-col overflow-hidden overflow-x-hidden overflow-y-auto rounded-md p-1 pt-0"
+            viewportClassName="gap-1"
           >
-            {/* Проверка IP адреса на геолокацию, отключил за ненадобностью */}
-            {/* {devtoolsEnabled && <IPChecker />} */}
-
             {appMetaQuery.isSuccess &&
-              appMetaQuery.data &&
+              appMetaQuery.data?.modStable &&
               appMetaQuery.data.modStable !== import.meta.env.VITE_MOD_VERSION && (
                 <div
-                  className="m-4 py-4 px-5 flex flex-row justify-center items-center gap-3 bg-secondary border-border rounded-xl hover:scale-105 transition-all cursor-pointer"
-                  onClick={() => window.open(appMetaQuery.data.downloadUrl, "_blank", "noreferrer")}
+                  className="bg-card/70 border-border/60 mx-3 mt-3 flex cursor-pointer flex-row items-center justify-center gap-3 rounded-lg border px-4 py-3 transition-all hover:scale-[1.01]"
+                  onClick={() => window.open(appMetaQuery.data.downloadUrl || RELEASES_URL, "_blank", "noreferrer")}
                 >
-                  <RxUpdate className="text-foreground h-[2.5rem]! w-[2.5rem]!" fill="currentColor" />
-                  <div className="flex flex-col gap-1 justify-center items-start">
-                    <span className="text-foreground text-base font-semibold">
+                  <RxUpdate className="text-foreground h-[2rem]! w-[2rem]! shrink-0" fill="currentColor" />
+                  <div className="flex flex-col items-start justify-center gap-0.5">
+                    <span className="text-foreground text-sm font-semibold">
                       Доступно обновление v{appMetaQuery.data.modStable}
                     </span>
-                    <span className="text-muted-foreground text-sm">Нажмите, чтобы скачать новую версию мода</span>
+                    <span className="text-muted-foreground text-xs">Нажмите, чтобы скачать новую версию мода</span>
                   </div>
                 </div>
               )}
 
+            <SectionLabel>Музыка</SectionLabel>
             <Downloader />
-            <NewYearSnowfall />
-            <DiscordRPC />
-            <AutoLiker />
+            <Lyrics />
+
+            <SectionLabel>Оформление</SectionLabel>
+            <Backgrounds />
             <CustomThemes />
             <FontChanger />
             <ScaleChanger />
-            <AutoBestQuality />
+            <NewYearSnowfall />
 
+            <SectionLabel>Интеграции</SectionLabel>
+            <DiscordRPC />
+            <AutoBestQuality />
+            <AutoLiker />
+
+            <SectionLabel>Система</SectionLabel>
             <Settings />
             <Devtools />
+            {devtoolsEnabled && <ExperimentsToggle />}
+            {devtoolsEnabled && <Playground />}
 
-            {devtoolsEnabled && (
-              <>
-                <ExperimentsToggle />
-                {/* <Playground /> */}
-              </>
-            )}
-
-            <div className="flex flex-col gap-4 justify-center items-center m-6 ">
+            <div className="m-4 mt-6 flex flex-col items-center justify-center gap-3">
               <div
-                className="py-3 px-2 w-full flex flex-row justify-center items-center gap-4 border-violet-400 border-1 rounded-xl hover:scale-105 transition-all cursor-pointer opacity-90 dark:opacity-100"
+                className="border-violet-400/70 flex w-full cursor-pointer flex-row items-center justify-center gap-3 rounded-xl border px-2 py-3 opacity-90 transition-all hover:scale-[1.01] dark:opacity-100"
                 style={{
                   backgroundImage: `url(${discordBg})`,
                   backgroundSize: "contain",
@@ -241,38 +270,30 @@ export default function App() {
                 }}
                 onClick={() => window.open(DISCORD_INVITE_URL, "_blank", "noreferrer")}
               >
-                <FaDiscord className="text-white h-[2.5rem]! w-[2.5rem]!" fill="currentColor" />
-                <div className="flex flex-col gap-1 justify-center items-start">
-                  <span className="text-white text-lg font-semibold">Yandex Music Mod</span>
-                  <span className="text-slate-200 text-sm mt-[-3px]">Присоединяйтесь к нам в Discord</span>
+                <FaDiscord className="text-white h-[2.2rem]! w-[2.2rem]! shrink-0" fill="currentColor" />
+                <div className="flex flex-col items-start justify-center gap-0.5">
+                  <span className="text-white text-base font-semibold">Yandex Music Mod</span>
+                  <span className="text-slate-200 text-xs">Присоединяйтесь к нам в Discord</span>
                 </div>
               </div>
-
-              {/* <div
-                className="py-3 px-6 w-full flex flex-row justify-center items-center gap-4 border-amber-500 border-1 rounded-xl hover:scale-105 transition-all cursor-pointer opacity-90 dark:opacity-100"
-                style={{
-                  backgroundImage: `url(${boostyBg})`,
-                  backgroundSize: "contain",
-                  backgroundRepeat: "repeat-x",
-                  zoom: ".9",
-                }}
-                onClick={() => window.open(BOOSTY_URL, "_blank", "noreferrer")}
-              >
-                <SiBoosty className="text-white h-[3rem]! w-[3rem]!" fill="currentColor" />
-                <div className="flex flex-col gap-1 justify-center items-start">
-                  <span className="text-white text-lg font-semibold">Поддержать на boosty</span>
-                  <span className="text-white/80 text-sm mt-[-3px]">Ранний доступ к обновлениям и роль в Discord</span>
-                </div>
-              </div> */}
+              <div className="text-muted-foreground text-center text-[11px] leading-relaxed">
+                Форк{" "}
+                <button
+                  type="button"
+                  className="underline hover:text-foreground cursor-pointer"
+                  onClick={() => window.open(GITHUB_REPO_URL, "_blank", "noreferrer")}
+                >
+                  alexeev-prog/YandexMusicBetaMod
+                </button>
+                <br />
+                Оригинальный проект: Stephanzion/YandexMusicBetaMod
+              </div>
             </div>
           </ScrollArea>
 
-          <div className="m-4 flex flex-row">
-            <Button variant="default" className="flex-1 opacity-0" onClick={() => setIsSheetOpen(false)}>
-              Сохранить
-            </Button>
+          <div className="m-3 mt-2 flex flex-row">
             <Button variant="outline" className="text-foreground flex-1" onClick={() => setIsSheetOpen(false)}>
-              Назад
+              Закрыть
             </Button>
           </div>
         </SheetContent>

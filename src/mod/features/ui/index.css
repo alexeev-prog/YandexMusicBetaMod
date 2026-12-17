@@ -2,7 +2,7 @@
 
 @plugin "tailwindcss-animate";
 
-@custom-variant dark (&:is(.ym-dark-theme *));
+@custom-variant dark (&:is(.dark *, .ym-dark-theme *));
 
 :root {
   --radius: 0.625rem;
@@ -19,8 +19,7 @@
   --muted: oklch(0.97 0 0);
   --muted-foreground: oklch(0.556 0 0);
   --accent: oklch(0.97 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+  --accent-foreground: oklch(0.205 0 0);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
@@ -155,4 +154,28 @@ div[data-test-id="LIKES_HISTORY_COVERS"] {
 /* Скрываем кнопку доната артиста */
 div[class*="PageHeaderArtist_donateControl__"] {
   display: none !important;
+}
+
+
+/* Минималистичные скроллбары в меню мода */
+#yandex-music-mod-sidebar *::-webkit-scrollbar,
+div[id="mod-sheet-container"] ~ * ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+#yandex-music-mod-sidebar *::-webkit-scrollbar-thumb,
+[data-slot="sheet-content"] *::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: color-mix(in srgb, var(--foreground) 18%, transparent);
+}
+
+#yandex-music-mod-sidebar *::-webkit-scrollbar-track,
+[data-slot="sheet-content"] *::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+[data-slot="sheet-content"] {
+  background-color: color-mix(in srgb, var(--background) 94%, transparent) !important;
+  backdrop-filter: blur(14px);
 }

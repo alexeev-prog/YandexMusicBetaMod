@@ -26,10 +26,10 @@ export function NewYearSnowfallAnimation() {
     (async () => {
       const snowfallEnabled =
         (await window.yandexMusicMod.getStorageValue("snowfall/enabled")) === false ? false : true;
-      setEnabled(snowfallEnabled || false);
+      setEnabled(snowfallEnabled);
     })();
 
-    window.yandexMusicMod.onStorageChanged((key: string, value: any) => {
+    const unsubscribe = window.yandexMusicMod.onStorageChanged((key: string, value: any) => {
       if (key.includes("snowfall/enabled")) setEnabled(value === false ? false : true);
     });
 
@@ -41,7 +41,10 @@ export function NewYearSnowfallAnimation() {
       },
       1000 * 60 * 60,
     );
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      unsubscribe();
+    };
   }, []);
 
   return (
@@ -73,17 +76,21 @@ export function NewYearSnowfallAnimation() {
 }
 
 export function NewYearSnowfall() {
-  if (!getIsNewYear()) return null;
-
+  const [isNewYear, setIsNewYear] = useState(() => getIsNewYear());
   const [snowfallEnabled, setSnowfallEnabled] = useState(false);
 
   useEffect(() => {
     (async () => {
       const snowfallEnabled =
         (await window.yandexMusicMod.getStorageValue("snowfall/enabled")) === false ? false : true;
-      setSnowfallEnabled(snowfallEnabled || false);
+      setSnowfallEnabled(snowfallEnabled);
     })();
+
+    const timer = setInterval(() => setIsNewYear(getIsNewYear()), 1000 * 60 * 60);
+    return () => clearInterval(timer);
   }, []);
+
+  if (!isNewYear) return null;
 
   return (
     <ExpandableCard title="Падающий снежок" icon={<Snowflake className="h-4 w-4" />}>
